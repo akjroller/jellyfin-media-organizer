@@ -56,6 +56,10 @@ The following never move:
 
 Eligibility is determined by terminal status and the validated operation-group contract, never by `destination != null`.
 
+See the [worked example of files left in place](review-workflow.md#reading-a-plan-with-leftovers)
+for the difference between a possible extra and an eligible one, and why a
+duplicate with a destination can still stay behind.
+
 ## Required check-only pass
 
 Use fabricated paths in documentation and public reports. On a private machine, supply the exact local artifacts and approval values:

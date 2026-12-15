@@ -49,6 +49,32 @@ Use `--refresh` only when you deliberately want to refresh provider data. `--off
 
 Do not publish the contents of a real provider cache to diagnose a bug. Reduce the behavior to a fabricated provider-shaped test fixture instead.
 
+### Why did an offline lookup miss?
+
+Check that `--cache-dir` points to the same directory as the earlier plan.
+TVMaze keeps title searches in `search/` and episode catalogs in `episodes/`.
+A search hit alone cannot supply a missing episode list. Optional TMDb data
+lives under `tmdb/` and does not fill a TVMaze cache miss.
+
+| Mode | What happens to a TVMaze lookup |
+| --- | --- |
+| `--offline` | Replays cached results without network access. A miss stays a miss. |
+| `--online` | Can fetch missing results. An existing stale entry can still be replayed. |
+| `--refresh` | Allows replacement of stale or failed entries. A fresh success can be reused. |
+
+If offline operation is required, leave the item unresolved. Otherwise run
+a new plan with the same cache and a new output directory. Choose one mode
+and inspect the new audit before review. Uncertain records stay untouched.
+
+For a completed audit, export a sanitized report to a new directory:
+
+```sh
+jmo report LocalState/audit-offline --output LocalState/offline-report
+```
+
+Inspect the export before sharing. Keep the original cache and audit private.
+See [cache and offline policy](providers.md#cache-and-offline-policy).
+
 ## The plan is unresolved or suspicious
 
 This is a normal fail-closed outcome, not permission to force a mapping. Review the immutable audit bundle, especially the mapping/unresolved reports and `preflight.txt`.
