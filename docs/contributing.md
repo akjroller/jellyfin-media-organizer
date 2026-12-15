@@ -10,8 +10,8 @@ Python 3.12 or newer is required. From a source checkout:
 python -m venv .venv
 ./.venv/bin/python -m pip install -e ".[dev]"
 ./.venv/bin/python -m pytest
-./.venv/bin/python -m ruff check jellyfin_show_organizer tests tools
-./.venv/bin/python -m ruff format --check jellyfin_show_organizer tests tools
+./.venv/bin/python -m ruff check jellyfin_show_organizer tests tools setup.py
+./.venv/bin/python -m ruff format --check jellyfin_show_organizer tests tools setup.py
 ./.venv/bin/python -m mypy jellyfin_show_organizer tests
 ./.venv/bin/python tools/check_repository_safety.py
 ```
@@ -22,11 +22,32 @@ On Windows PowerShell, activation is optional:
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
 .\.venv\Scripts\python.exe -m pytest
-.\.venv\Scripts\python.exe -m ruff check jellyfin_show_organizer tests tools
-.\.venv\Scripts\python.exe -m ruff format --check jellyfin_show_organizer tests tools
+.\.venv\Scripts\python.exe -m ruff check jellyfin_show_organizer tests tools setup.py
+.\.venv\Scripts\python.exe -m ruff format --check jellyfin_show_organizer tests tools setup.py
 .\.venv\Scripts\python.exe -m mypy jellyfin_show_organizer tests
 .\.venv\Scripts\python.exe tools\check_repository_safety.py
 ```
+
+### Run one test file first
+
+From the repository root, use the Python 3.12+ environment created above.
+The filename parser tests use synthetic inputs and need no media, provider
+credentials or network calls. Disable coverage for this focused run because
+the default coverage threshold applies to the entire package.
+
+```bash
+./.venv/bin/python -m pytest --no-cov -q tests/local/test_filename_parser.py
+```
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest --no-cov -q tests/local/test_filename_parser.py
+```
+
+### Validate the whole change
+
+Use Ruff's `check` for lint, `format --check` to check formatting without
+writing files, and mypy for type errors. Remove `--check` from the formatting
+command to apply formatting locally. Review the diff before committing.
 
 After installing the development extras, the complete local gate can also be
 run with one command:
