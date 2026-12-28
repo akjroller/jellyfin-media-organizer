@@ -13,48 +13,60 @@ _LEADING_TAGS = re.compile(r"^(?:\[[^\]]+\][ ._-]*)+")
 _TRAILING_YEAR = re.compile(r"(?:^|[\s(])(?P<year>(?:18|19|20|21)\d{2})\)?$")
 _TVMAZE_ID = re.compile(r"(?i)(?:\[?tvmaze(?:[ ._-]?id)?[ ._-]?)(?P<id>\d+)\]?")
 _SEASON_NUMBER = r"(?:\d{1,2}|(?:18|19|20|21)\d{2})"
+# Long-running shows pass episode 999.  A four-digit number that could be a year
+# counts as an episode only behind an explicit marker (``S01E1999``), and one
+# without a separating dash must not be a bare video resolution either.
+_LONG_EPISODE = r"(?!(?:18|19|20|21)\d{2})\d{4}"
+_LONG_UNMARKED_EPISODE = rf"(?!1080|1440){_LONG_EPISODE}"
+# A coordinate that starts with four digits can only continue with four digits,
+# and a shorter one only with up to three, so ``S01E05-1080`` is not a range.
+# Patterns using these name a four-digit first episode ``long``.
+_EPISODE_START = r"(?P<episode>(?P<long>\d{4})|\d{1,3})(?!\d)"
 # A bare continuation number (no ``E`` marker) directly attached to its
 # separator (``E01-02``, ``E01&02``) is unambiguous.  It must never run into
 # letters (``720p``, ``2nd``).
-_TIGHT_BARE_EPISODE = r"\d{1,3}(?![\dA-Za-z])"
+_TIGHT_BARE_EPISODE = rf"(?(long){_LONG_EPISODE}|\d{{1,3}})(?![\dA-Za-z])"
 # Once whitespace separates the continuation (``S01E04 - 5 Years Gone``,
 # ``S01E07 + 8 Mile``), an unpadded number followed by a word is far more
 # likely to start the episode title than to name a second episode.  Zero-padded
 # numbers (``S01E01 & 02 Title``) keep their episode meaning; an unpadded number
 # is accepted only when no word follows it.
 _SPACED_BARE_EPISODE = (
-    r"(?:0\d{1,2}(?![\dA-Za-z])|\d{1,3}(?![\dA-Za-z])(?![ ._]*[^\W\d_]))"
+    rf"(?(long){_LONG_EPISODE}(?![\dA-Za-z])(?![ ._]*[^\W\d_])|"
+    r"(?:0\d{1,2}(?![\dA-Za-z])|\d{1,3}(?![\dA-Za-z])(?![ ._]*[^\W\d_])))"
 )
 _SXE = re.compile(
-    rf"(?i)S(?P<season>{_SEASON_NUMBER})[ ._-]*E(?P<episode>\d{{1,3}})(?!\d)"
+    # ``S2024E0131`` is a month and day, not episode 131.
+    r"(?i)(?!S\d{4}[ ._-]*E\d{4})"
+    rf"S(?P<season>{_SEASON_NUMBER})[ ._-]*E{_EPISODE_START}"
     r"(?P<segment>[A-Za-z](?!\d))?"
-    r"(?P<tail>(?:(?:[ ._-]*E\d{1,3}(?!\d))|"
-    r"(?:[ &+,/-]+S\d{1,4}[ ._-]*E\d{1,3}(?!\d))|"
-    r"(?:\s*[&+,][ &+,]*E\d{1,3}(?!\d))|"
+    r"(?P<tail>(?:(?:[ ._-]*E\d{1,4}(?!\d))|"
+    r"(?:[ &+,/-]+S\d{1,4}[ ._-]*E\d{1,4}(?!\d))|"
+    r"(?:\s*[&+,][ &+,]*E\d{1,4}(?!\d))|"
     rf"(?:[&+,]+{_TIGHT_BARE_EPISODE})|"
     rf"(?:\s*[&+,][ &+,]*{_SPACED_BARE_EPISODE})|"
-    r"(?:[ ._-]*-[ ._-]*E\d{1,3}(?!\d))|"
+    r"(?:[ ._-]*-[ ._-]*E\d{1,4}(?!\d))|"
     rf"(?:[._]*-[._]*{_TIGHT_BARE_EPISODE})|"
     rf"(?:[ ._-]*-[ ._-]*{_SPACED_BARE_EPISODE}))*)"
 )
 _X_NOTATION_CHAIN = re.compile(
-    r"(?i)(?<!\d)(?P<season>\d{1,2})x(?P<episode>\d{1,3})(?!\d)"
-    r"(?P<tail>(?:(?:\s*(?:&|and|,)\s*(?P=season)x\d{1,3}(?!\d))|"
+    rf"(?i)(?<!\d)(?P<season>\d{{1,2}})x(?!\d{{4}}[pi]){_EPISODE_START}"
+    r"(?P<tail>(?:(?:\s*(?:&|and|,)\s*(?P=season)x\d{1,4}(?!\d))|"
     rf"(?:[&,]{_TIGHT_BARE_EPISODE})|"
     rf"(?:\s*(?:&|and|,)\s*{_SPACED_BARE_EPISODE})|"
-    r"(?:\s*-\s*(?P=season)x\d{1,3}(?!\d))|"
+    r"(?:\s*-\s*(?P=season)x\d{1,4}(?!\d))|"
     rf"(?:-{_TIGHT_BARE_EPISODE})|"
     rf"(?:\s+-\s+{_SPACED_BARE_EPISODE}))*)"
 )
 # ``S01E05 - 10``: a range, or an episode whose title is a number.
-_SPACED_BARE_RANGE = re.compile(r"[ ._]*-[ ._]*(?P<last>\d{1,3})")
+_SPACED_BARE_RANGE = re.compile(r"[ ._]*-[ ._]*(?P<last>\d{1,4})")
 _EPISODE_WORD = re.compile(
-    r"(?i)(?<![A-Za-z0-9])episode[ ._-]*(?P<episode>\d{1,3})"
+    rf"(?i)(?<![A-Za-z0-9])episode[ ._-]*{_EPISODE_START}"
     r"(?P<segment>[A-Za-z])?"
-    r"(?:\s*[-&]\s*(?P<last>\d{1,3}))?(?![A-Za-z0-9])"
+    rf"(?:\s*[-&]\s*(?P<last>(?(long){_LONG_EPISODE}|\d{{1,3}})))?(?![A-Za-z0-9])"
 )
 _EPISODE_TOKEN = re.compile(
-    r"(?i)(?<![A-Za-z0-9])Ep[ ._-]*(?P<episode>\d{1,3})"
+    r"(?i)(?<![A-Za-z0-9])Ep[ ._-]*(?P<episode>\d{1,4})"
     r"(?P<segment>[A-Za-z])?(?![A-Za-z0-9])"
 )
 _SPECIAL_NUMBERING = re.compile(
@@ -67,20 +79,24 @@ _EPISODE_DATE = re.compile(
 _LEGACY_BRACKETED = re.compile(
     rf"(?i)^(?P<series>.+?)"
     rf"\[\s*season[ ._-]*(?P<season>{_SEASON_NUMBER})\s*\]"
-    r"\s*\[\s*episod(?:e)?[ ._-]*(?P<episode>\d{1,3})"
+    r"\s*\[\s*episod(?:e)?[ ._-]*(?P<episode>\d{1,4})"
     r"(?P<segment>[A-Za-z])?\s*\]"
 )
 _DUAL_ABSOLUTE_AFTER_SXE = re.compile(
-    r"^[ ._-]*(?:\((?P<paren>\d{1,3})\)|\[(?P<bracket>\d{1,3})\])" r"(?=$|[ ._\-\[])"
+    rf"^[ ._-]*(?:\((?P<paren>\d{{1,3}}|{_LONG_UNMARKED_EPISODE})\)|"
+    rf"\[(?P<bracket>\d{{1,3}}|{_LONG_UNMARKED_EPISODE})\])(?=$|[ ._\-\[])"
 )
 _PARENTHESIZED_ABSOLUTE = re.compile(
-    r"^(?P<series>.+?)\s*\((?P<episode>\d{1,3})\)(?=$|[ ._\-\[])"
+    rf"^(?P<series>.+?)\s*\((?P<episode>\d{{1,3}}|{_LONG_UNMARKED_EPISODE})\)"
+    r"(?=$|[ ._\-\[])"
 )
 _ABSOLUTE = re.compile(
-    r"^(?P<series>.+?)[ ._]+-[ ._]+(?P<episode>\d{1,3})(?:v\d+)?" r"(?=$|[ ._\-\[(])"
+    rf"^(?P<series>.+?)[ ._]+-[ ._]+(?P<episode>\d{{1,3}}|{_LONG_EPISODE})"
+    r"(?:v\d+)?(?=$|[ ._\-\[(])"
 )
 _BARE_ABSOLUTE = re.compile(
-    r"^(?P<series>.+?)[ ._-]+(?P<episode>\d{1,3})(?:v\d+)?(?=$|\s|[([])"
+    rf"^(?P<series>.+?)[ ._-]+(?P<episode>\d{{1,3}}|{_LONG_UNMARKED_EPISODE})"
+    r"(?:v\d+)?(?=$|\s|[([])"
 )
 _TECH_SUFFIX = re.compile(
     r"(?i)(?:^|\s)(?:2160p|1080p|720p|576p|480p|webrip|web-dl|bluray|"
@@ -205,7 +221,7 @@ def _series_and_year(value: str) -> tuple[str | None, int | None]:
 
 def _episode_list(first: int, tail: str) -> tuple[int, ...]:
     range_match = re.fullmatch(
-        r"(?i)[ ._-]*-[ ._-]*(?:E|\d{1,2}x)?(?P<last>\d{1,3})", tail
+        r"(?i)[ ._-]*-[ ._-]*(?:E|\d{1,2}x)?(?P<last>\d{1,4})", tail
     )
     if range_match is not None:
         last = int(range_match.group("last"))
@@ -217,7 +233,7 @@ def _episode_list(first: int, tail: str) -> tuple[int, ...]:
     # compact x-notation (``3x21 & 3x22``).  Do not treat the repeated season
     # number as an episode coordinate.
     coordinate_matches = tuple(
-        re.finditer(r"(?i)(?:S\d{1,4}\s*E|\d{1,2}x|E)\s*(\d{1,3})", tail)
+        re.finditer(r"(?i)(?:S\d{1,4}\s*E|\d{1,2}x|E)\s*(\d{1,4})", tail)
     )
     for match in coordinate_matches:
         episode = int(match.group(1))
@@ -226,7 +242,7 @@ def _episode_list(first: int, tail: str) -> tuple[int, ...]:
     remainder = tail
     for match in reversed(coordinate_matches):
         remainder = remainder[: match.start()] + remainder[match.end() :]
-    for value in re.findall(r"\d{1,3}", remainder):
+    for value in re.findall(r"\d{1,4}", remainder):
         episode = int(value)
         if episode not in episodes:
             episodes.append(episode)
@@ -717,7 +733,7 @@ def parse_video_path(relative_path: str) -> ParseResult:
         # the general release parser must not reinterpret it as an episode
         # range. Explicit ``-E02`` ranges remain valid and are untouched.
         path_parts[-1] = re.sub(
-            rf"(?i)(S{_SEASON_NUMBER}E\d{{1,3}})\s*-\s*(?=\d)",
+            rf"(?i)(S{_SEASON_NUMBER}E\d{{1,4}})\s*-\s*(?=\d)",
             r"\1 - #",
             path_parts[-1],
         )

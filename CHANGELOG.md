@@ -40,6 +40,9 @@ All notable public changes will be documented in this file. The project follows 
 - `1x01-03` and `1x01-1x03` now cover every episode in the range instead of
   only the first. In `S01E05 - 10`, an unpadded number after a spaced dash is
   read as a range only when it is the next episode; otherwise it is the title.
+- Episode numbers above 999 are now recognized, such as `S01E1015`,
+  `Show - 1015`, and `Episode 1015`. A four-digit number that could be a year
+  or a video resolution still needs an explicit marker such as `S01E`.
 - Jellyfin episode files now move with their episode: `<video filename>.nfo`
   and `<video filename>-thumb.<image>` are renamed to the new episode filename
   in the same operation group, so apply and rollback treat them like
