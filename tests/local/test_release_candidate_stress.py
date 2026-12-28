@@ -181,7 +181,7 @@ def _build_stress_library(tmp_path: Path) -> tuple[Path, Path, Path]:
     )
     _touch(aired / "Aired.Harbor.S01E01.Pilot.en.srt", b"subtitle")
     _touch(aired / "tvshow.nfo", b"synthetic metadata")
-    _touch(aired / "release-notes.txt", b"unsupported adjacent file")
+    _touch(aired / "release-notes.dat", b"unsupported adjacent file")
 
     _touch(
         shows / "Special Flight" / "Special Flight OVA 01 - Bonus Flight.mkv",

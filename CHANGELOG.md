@@ -4,6 +4,13 @@ All notable public changes will be documented in this file. The project follows 
 
 ## Unreleased
 
+- Added `jmo organize <folder>`, which sorts a folder of movies, shows, or both
+  into Jellyfin's layout in one step: it shows the moves, asks once, and moves
+  files with the same journaled, no-overwrite engine as `jmo apply`. Unclear
+  files stay in place with a reason and never block the rest. `jmo undo` puts
+  everything back. See `docs/organize.md`.
+- Running `jmo` with no arguments now asks for a folder and organizes it. The
+  guided setup for the reviewed workflow is still available as `jmo wizard`.
 - Added `jmo jellyfin-refresh`, which asks your Jellyfin server to rescan its
   libraries with one `POST /Library/Refresh` request. The server comes from
   `--server` or `JMO_JELLYFIN_URL`; the API key only from
@@ -16,10 +23,21 @@ All notable public changes will be documented in this file. The project follows 
   reason, on a name collision, in a folder whose episodes do not resolve to
   exactly one moving show, or when the organized show folder already has the
   file; existing organized artwork is never replaced.
+- Text files and the files Windows creates by itself (`Thumbs.db`,
+  `ehthumbs.db`, `desktop.ini`) no longer block a plan. They stay in place as
+  ignored companions.
+- Videos in folders skipped because of their name (`Artwork`, `Metadata`,
+  `Movies`, `Quarantine`, `Subtitles`) are now listed in `skipped.csv` and
+  counted by `jmo plan` and `jmo inspect`, so a show with such a name no longer
+  disappears without a word.
 - A file without an extension next to a video, such as `.DS_Store` or
   `README`, no longer crashes planning. Hidden files, `README`, and `LICENSE`
   are left in place as ignored companions. Any other file without an extension
   is reported as an unsupported adjacent file, like unknown extensions are.
+- Existing files and folders no longer block a plan because of how they are
+  named. On macOS and Linux, names with characters such as `?`, `:`, or `"`,
+  or that end in a dot (`S.W.A.T.`), are accepted, and accented letters may be
+  stored in either Unicode form. New names still work on every system.
 - Added `jmo prune-empty-dirs` to remove the source folders a completed apply
   left empty, as a separate step with `--check-only`, an exact confirmation
   token, and its own journal. Only completely empty folders that held moved
@@ -33,6 +51,9 @@ All notable public changes will be documented in this file. The project follows 
 - `1x01-03` and `1x01-1x03` now cover every episode in the range instead of
   only the first. In `S01E05 - 10`, an unpadded number after a spaced dash is
   read as a range only when it is the next episode; otherwise it is the title.
+- Episode numbers above 999 are now recognized, such as `S01E1015`,
+  `Show - 1015`, and `Episode 1015`. A four-digit number that could be a year
+  or a video resolution still needs an explicit marker such as `S01E`.
 - Jellyfin episode files now move with their episode: `<video filename>.nfo`
   and `<video filename>-thumb.<image>` are renamed to the new episode filename
   in the same operation group, so apply and rollback treat them like
@@ -44,6 +65,8 @@ All notable public changes will be documented in this file. The project follows 
   review as before. Disc images (`.iso`), DVD streams (`.vob`), anything inside
   a `BDMV`, `VIDEO_TS`, or `HVDVD_TS` folder, and rarer containers stay in
   `skipped.csv` and are never moved.
+- `jmo doctor` now fails when the Shows or destination folder is itself a link,
+  as `jmo plan` always did, and names the real folder to use instead.
 - Plan validation now enforces the published plan schema inside each
   record's `show`, `parse`, and `evidence` objects, companion extensions,
   and provenance digests. Plans written by JMO already conform; only

@@ -571,6 +571,7 @@ def _run_plan(args: argparse.Namespace) -> int:
 
     skipped_counts = Counter(record.status for record in outcome.skipped_inventory)
     unsupported_videos = skipped_counts[InventoryStatus.UNSUPPORTED_VIDEO]
+    in_ignored_folders = skipped_counts[InventoryStatus.IGNORED_FOLDER]
     summary = {
         "schema_version": 1,
         "plan_sha256": outcome.preflight.plan_hash,
@@ -583,6 +584,7 @@ def _run_plan(args: argparse.Namespace) -> int:
         "skipped": {
             "samples": skipped_counts[InventoryStatus.EXCLUDED_SAMPLE],
             "unsupported_videos": unsupported_videos,
+            "in_ignored_folders": in_ignored_folders,
         },
         "provider": {
             "strategy": outcome.provider_strategy,
@@ -627,6 +629,21 @@ def _run_plan(args: argparse.Namespace) -> int:
                 f"Skipped {unsupported_videos} video file(s) that JMO does "
                 f"not organize yet ({extensions}); they are listed in skipped.csv "
                 "and will not be moved."
+            )
+        if in_ignored_folders:
+            folders = ", ".join(
+                sorted(
+                    {
+                        (record.reason or "").partition(":")[2]
+                        for record in outcome.skipped_inventory
+                        if record.status is InventoryStatus.IGNORED_FOLDER
+                    }
+                )
+            )
+            print(
+                f"Skipped {in_ignored_folders} video file(s) in folders JMO "
+                f"ignores by name ({folders}); they are listed in skipped.csv. "
+                "If one of these is a show, rename its folder and plan again."
             )
         if outcome.preflight.ready:
             print(

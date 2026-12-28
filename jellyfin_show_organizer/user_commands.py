@@ -10,6 +10,7 @@ from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 
+from .paths import is_link
 from .planner import PlanningConfig
 from .review_execution import execute_plan
 from .tvmaze_cache import TvmazeCatalogCache
@@ -250,11 +251,17 @@ def run_doctor(
     def check(name: str, ok: bool, detail: str) -> None:
         checks.append({"name": name, "ok": ok, "detail": detail})
 
+    def check_not_link(name: str, given: Path, target: Path) -> None:
+        linked = is_link(given.expanduser())
+        detail = f"{given} is a link; use {target} instead" if linked else str(target)
+        check(name, target.is_dir() and not linked, detail)
+
     check("source_exists", source.is_dir(), str(source))
-    check(
-        "source_is_not_link", source.is_dir() and not source.is_symlink(), str(source)
-    )
+    # Planning refuses a root that is itself a link, so look at the path as
+    # given; ``source`` has already been resolved to the folder behind it.
+    check_not_link("source_is_not_link", shows_root, source)
     check("destination_exists", destination.is_dir(), str(destination))
+    check_not_link("destination_is_not_link", destination_root, destination)
     same_filesystem = False
     if source.is_dir() and destination.is_dir():
         try:

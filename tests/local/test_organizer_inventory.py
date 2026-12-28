@@ -78,7 +78,7 @@ def test_windows_case_only_names_share_one_directory_entry(tmp_path: Path):
     assert records[0].fingerprint.size == len(b"second")
 
 
-def test_scan_ignores_movies_quarantine_artwork_metadata_and_subtitles_dirs(
+def test_scan_reports_but_never_includes_videos_in_ignored_folders(
     tmp_path: Path,
 ):
     shows = tmp_path / "Shows"
@@ -88,7 +88,43 @@ def test_scan_ignores_movies_quarantine_artwork_metadata_and_subtitles_dirs(
 
     records = scan_videos(authorize_shows_root(shows))
 
-    assert [record.relative_path for record in records] == ["Series/Episode.mkv"]
+    assert [
+        (record.relative_path, record.reason)
+        for record in records
+        if record.status is InventoryStatus.IGNORED_FOLDER
+    ] == [
+        ("Artwork/ignored.mkv", "ignored-folder-name:Artwork"),
+        ("metadata/ignored.mkv", "ignored-folder-name:metadata"),
+        ("Movies/ignored.mkv", "ignored-folder-name:Movies"),
+        ("quarantine/ignored.mkv", "ignored-folder-name:quarantine"),
+        ("Subtitles/ignored.mkv", "ignored-folder-name:Subtitles"),
+    ]
+    assert [
+        record.relative_path
+        for record in records
+        if record.status is InventoryStatus.INCLUDED
+    ] == ["Series/Episode.mkv"]
+
+
+def test_links_inside_an_ignored_folder_do_not_stop_the_scan(tmp_path: Path):
+    shows = tmp_path / "Shows"
+    outside = _touch(tmp_path / "Outside" / "External.mkv", b"external")
+    _touch(shows / "Series" / "Episode.mkv")
+    _touch(shows / "Movies" / "Deeper" / "Film.iso")
+    try:
+        (shows / "Movies" / "Linked.mkv").symlink_to(outside)
+        (shows / "Movies" / "Linked").symlink_to(
+            outside.parent, target_is_directory=True
+        )
+    except OSError as exc:
+        pytest.skip(f"symlinks are unavailable: {exc}")
+
+    records = scan_videos(authorize_shows_root(shows))
+
+    assert [(record.relative_path, record.status) for record in records] == [
+        ("Movies/Deeper/Film.iso", InventoryStatus.IGNORED_FOLDER),
+        ("Series/Episode.mkv", InventoryStatus.INCLUDED),
+    ]
 
 
 def test_scan_blocks_file_and_directory_symlink_escape(tmp_path: Path):

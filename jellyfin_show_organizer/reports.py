@@ -592,6 +592,8 @@ def render_summary(
             f"skipped_samples={skipped_counts[InventoryStatus.EXCLUDED_SAMPLE]}",
             "skipped_unsupported_videos="
             f"{skipped_counts[InventoryStatus.UNSUPPORTED_VIDEO]}",
+            "skipped_in_ignored_folders="
+            f"{skipped_counts[InventoryStatus.IGNORED_FOLDER]}",
         )
     )
     if preflight is not None:
@@ -610,7 +612,7 @@ def render_audit_bundle(
     """Render every public audit artifact from the same immutable plan object.
 
     ``skipped`` lists inventory entries deliberately left out of the plan
-    (samples and unsupported video containers).  They are reported in
+    (samples, unsupported video containers, and folders skipped by name).  They are reported in
     ``skipped.csv`` and ``summary.txt`` only; ``skipped.csv`` is not part of
     ``plan.json``, so it does not feed the plan or decision hashes.
     """

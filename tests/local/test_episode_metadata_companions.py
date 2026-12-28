@@ -80,7 +80,7 @@ def test_episode_files_are_matched_exactly_and_show_files_are_separate(
         f"{STEM.upper()}-THUMB.JPG",
         f"{STEM}-thumb.png",
         f"{STEM}.jpg",
-        f"{STEM}-thumb.txt",
+        f"{STEM}-thumb.dat",
         "tvshow.nfo",
         "season.nfo",
         "poster.jpg",
@@ -111,7 +111,7 @@ def test_episode_files_are_matched_exactly_and_show_files_are_separate(
         file.relative_path.rsplit("/", 1)[1]: file.reason
         for file in discovery.unresolved
     }
-    assert unresolved == {f"{STEM}-thumb.txt": "unsupported-adjacent-file"}
+    assert unresolved == {f"{STEM}-thumb.dat": "unsupported-adjacent-file"}
 
 
 def test_metadata_shared_by_two_containers_stays_in_place(tmp_path: Path) -> None:

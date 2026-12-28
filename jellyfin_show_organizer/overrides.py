@@ -11,6 +11,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, TypeGuard
 
 from .models import NumberingMode, ParseResult, ProviderIdentity, TitlePreference
+from .paths import has_drive_prefix
 
 OVERRIDES_RESOURCE = "data/overrides-v1.toml"
 SUPPORTED_OVERRIDE_SCHEMA_VERSIONS = frozenset({1, 2, 3, 4})
@@ -30,7 +31,7 @@ def _normalize_source_reference(
     if not value or value != value.strip():
         raise ValueError(f"{label} must be a non-empty trimmed path")
     normalized = unicodedata.normalize("NFC", value.replace("\\", "/"))
-    if re.match(r"^[A-Za-z]:", normalized):
+    if has_drive_prefix(normalized):
         raise ValueError(f"{label} must be relative")
     path = PurePosixPath(normalized)
     if path.is_absolute() or not path.parts:
