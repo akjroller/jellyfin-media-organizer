@@ -29,9 +29,8 @@ IGNORED_ADJACENT_EXTENSIONS = frozenset(
     }
 )
 # Jellyfin's episode-level local files: "<video filename>.nfo" for metadata and
-# "<video filename>-thumb.<image>" for the episode image.  Series and season
-# files (tvshow.nfo, season.nfo, poster.jpg, ...) belong to folders, not to an
-# episode, and stay ignored.
+# "<video filename>-thumb.<image>" for the episode image. Series files are
+# planned separately at the show folder level. Season files stay ignored.
 EPISODE_METADATA_EXTENSION = ".nfo"
 EPISODE_THUMBNAIL_EXTENSIONS = frozenset(
     {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tif", ".tiff"}

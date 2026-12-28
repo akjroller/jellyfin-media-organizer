@@ -7,6 +7,9 @@ from pathlib import Path
 
 import pytest
 
+from jellyfin_show_organizer.companion_planning import (
+    plan_show_files,
+)
 from jellyfin_show_organizer.models import (
     CanonicalShow,
     CompanionStatus,
@@ -20,7 +23,6 @@ from jellyfin_show_organizer.models import (
 from jellyfin_show_organizer.planner import (
     PlanningConfig,
     PlanningOutcome,
-    _plan_show_files,
     execute_plan,
 )
 from jellyfin_show_organizer.sidecars import AdjacentDisposition, AdjacentFile
@@ -92,6 +94,42 @@ def _companions(outcome: PlanningOutcome) -> dict[str, tuple[str, str | None, st
         )
         for companion in outcome.plan.companions
     }
+
+
+def test_duplicate_winner_keeps_episode_and_show_companions(tmp_path: Path) -> None:
+    winner = "Alpha Series/Alpha Series S01E01.1080p.WEB-DL"
+    loser = "Alpha Series/Alpha Series S01E01.720p.WEB-DL"
+    suffixes = (".en.srt", ".nfo", "-thumb.jpg")
+    files = {
+        stem + suffix: b"fixture"
+        for stem in (winner, loser)
+        for suffix in (".mkv", *suffixes)
+    }
+    files["Alpha Series/poster.jpg"] = b"poster"
+    files["Alpha Series/tvshow.nfo"] = b"<tvshow/>"
+    files["Alpha Series/season.nfo"] = b"<season/>"
+    outcome = _plan(tmp_path, files)
+
+    videos = {record.source.relative_path: record for record in outcome.plan.records}
+    selected = videos[winner + ".mkv"]
+    assert selected.status is TerminalStatus.MATCHED
+    assert videos[loser + ".mkv"].status is TerminalStatus.DUPLICATE
+    companions = _companions(outcome)
+    episode = "Alpha Series (2020)/Season 01/Alpha Series (2020) S01E01 - Chapter 1-1"
+    for suffix in suffixes:
+        assert companions[winner + suffix][:2] == ("associated", episode + suffix)
+        assert companions[loser + suffix][:2] == ("duplicate", None)
+    for name in ("poster.jpg", "tvshow.nfo"):
+        assert companions[f"Alpha Series/{name}"][:2] == (
+            "associated",
+            f"Alpha Series (2020)/{name}",
+        )
+    assert companions["Alpha Series/season.nfo"][:2] == ("ignored", None)
+    for companion in outcome.plan.companions:
+        if companion.status is CompanionStatus.ASSOCIATED:
+            assert companion.source_video == selected.source.relative_path
+            assert companion.operation_group_id == selected.operation_group_id
+    assert outcome.preflight.ready, outcome.preflight.findings
 
 
 def test_show_files_in_a_season_tree_move_to_the_show_folder(tmp_path: Path) -> None:
@@ -208,7 +246,7 @@ def test_a_folder_whose_episodes_resolve_to_two_shows_keeps_its_files() -> None:
         "show-level-file",
     )
 
-    (planned,) = _plan_show_files(
+    (planned,) = plan_show_files(
         (poster,),
         (matched("Mixed/a.mkv", 11, "Alpha"), matched("Mixed/b.mkv", 22, "Beta")),
         None,
