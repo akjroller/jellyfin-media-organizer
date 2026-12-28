@@ -4,6 +4,13 @@ All notable public changes will be documented in this file. The project follows 
 
 ## Unreleased
 
+- Added `jmo organize <folder>`, which sorts a folder of movies, shows, or both
+  into Jellyfin's layout in one step: it shows the moves, asks once, and moves
+  files with the same journaled, no-overwrite engine as `jmo apply`. Unclear
+  files stay in place with a reason and never block the rest. `jmo undo` puts
+  everything back. See `docs/organize.md`.
+- Running `jmo` with no arguments now asks for a folder and organizes it. The
+  guided setup for the reviewed workflow is still available as `jmo wizard`.
 - Added `jmo jellyfin-refresh`, which asks your Jellyfin server to rescan its
   libraries with one `POST /Library/Refresh` request. The server comes from
   `--server` or `JMO_JELLYFIN_URL`; the API key only from

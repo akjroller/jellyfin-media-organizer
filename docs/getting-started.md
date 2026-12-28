@@ -1,5 +1,9 @@
 # Getting started with JMO
 
+> Just want your movies and shows sorted? Use `jmo organize`, described in
+> [Organize a folder](organize.md). This guide covers the reviewed workflow for
+> TV shows, where you approve an exact plan before anything moves.
+
 Jellyfin Media Organizer (JMO) turns a messy **TV-show** library into a
 Jellyfin-friendly layout. It is deliberately plan-first:
 
@@ -9,7 +13,7 @@ Jellyfin-friendly layout. It is deliberately plan-first:
 4. `apply --check-only` rechecks the live filesystem and prints a confirmation token.
 5. Only an explicit `apply` command with that token moves files.
 
-JMO currently supports shows only. Point it at the exact Shows directory, not a
+This workflow supports shows only. Point it at the exact Shows directory, not a
 Movies directory, a mixed-media parent, or a drive root.
 
 ## Install
@@ -75,11 +79,9 @@ output. Because the demo already includes its own state and audit, do not run
 
 ## Guided setup
 
-If you do not want to assemble the paths and flags yourself, run either the
-bare command or the explicit wizard command:
+If you do not want to assemble the paths and flags yourself, run the wizard:
 
 ```text
-jmo
 jmo wizard
 ```
 
