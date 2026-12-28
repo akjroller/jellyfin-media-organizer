@@ -31,10 +31,81 @@
     },
     "companions": {
       "type": "array",
-      "items": {"$ref": "plan-schema-v2.json#/$defs/companion"}
+      "items": {"$ref": "#/$defs/companion"}
     }
   },
   "$defs": {
+    "companion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "relative_path",
+        "extension",
+        "fingerprint",
+        "status",
+        "reason",
+        "source_video",
+        "operation_group_id",
+        "destination",
+        "kind"
+      ],
+      "properties": {
+        "relative_path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "extension": {
+          "type": "string",
+          "pattern": "^($|\\.)"
+        },
+        "fingerprint": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "plan-schema-v2.json#/$defs/fingerprint"
+            }
+          ]
+        },
+        "status": {
+          "enum": [
+            "associated",
+            "duplicate",
+            "ignored",
+            "unresolved"
+          ]
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source_video": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "operation_group_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "destination": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
     "duplicate": {
       "type": ["object", "null"],
       "additionalProperties": false,

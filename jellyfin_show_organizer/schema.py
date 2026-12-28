@@ -278,7 +278,7 @@ def _validate_manifest_v2(manifest: Mapping[str, object]) -> None:
     if not isinstance(companions, list | tuple):
         raise ManifestValidationError("companions must be an array")
     for index, companion in enumerate(companions):
-        _impl._validate_companion(companion, index)
+        _impl._validate_companion(companion, index, allow_empty_extension=False)
 
     _impl._validate_provenance(manifest["provenance"])
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
+from enum import StrEnum
 
 from .models import NumberingMode, ParseResult, ProviderIdentity
 from .providers import ProviderEpisode, ProviderEpisodeCatalog
@@ -248,6 +249,104 @@ def _absolute_compatibility(
     )
 
 
+def _is_season_folder_evidence(parse: ParseResult) -> bool:
+    """Whether one number is recorded both as a season and an absolute episode."""
+
+    absolutes = parse.absolute_episodes or (parse.absolute_episode,)
+    return bool(parse.season) and parse.episodes == absolutes
+
+
+class _FolderReading(StrEnum):
+    """How the numbers in one season folder were counted."""
+
+    AIRED = "aired"
+    ABSOLUTE = "absolute"
+    SAME = "same-either-way"
+    AMBIGUOUS = "ambiguous"
+
+
+def _season_folder_reading(
+    season: int,
+    numbers: set[int],
+    by_coordinate: dict[tuple[int, int], ProviderEpisode],
+    regular: tuple[ProviderEpisode, ...],
+) -> _FolderReading:
+    aired = [by_coordinate.get((season, number)) for number in sorted(numbers)]
+    absolute = [
+        regular[number - 1] if number <= len(regular) else None
+        for number in sorted(numbers)
+    ]
+    if any(episode is not None and episode.season != season for episode in absolute):
+        return _FolderReading.AIRED
+    aired_fits = None not in aired
+    absolute_fits = None not in absolute
+    if aired_fits and absolute_fits:
+        return _FolderReading.SAME if aired == absolute else _FolderReading.AMBIGUOUS
+    if aired_fits:
+        return _FolderReading.AIRED
+    if absolute_fits:
+        return _FolderReading.ABSOLUTE
+    return _FolderReading.AMBIGUOUS
+
+
+def _infer_season_folder_mode(
+    parses: tuple[ParseResult, ...],
+    catalog: ProviderEpisodeCatalog,
+) -> tuple[NumberingMode | None, tuple[str, ...]]:
+    """Choose between season and absolute counting for files in season folders.
+
+    An absolute number that belongs to another season than its folder proves the
+    folder is counted per season.  Folders that point to different modes, or
+    that fit both with different episodes, stay undecided.
+    """
+
+    regular = tuple(
+        sorted(
+            (
+                episode
+                for episode in catalog.episodes
+                if episode.season > 0 and episode.number is not None
+            ),
+            key=lambda episode: (
+                episode.season,
+                episode.number,
+                episode.identity.key,
+            ),
+        )
+    )
+    by_coordinate = {
+        (episode.season, episode.number): episode
+        for episode in regular
+        if episode.number is not None
+    }
+
+    numbers: dict[int, set[int]] = defaultdict(set)
+    for parse in parses:
+        assert parse.season is not None
+        numbers[parse.season].update(parse.episodes)
+
+    readings = {
+        season: _season_folder_reading(season, values, by_coordinate, regular)
+        for season, values in sorted(numbers.items())
+    }
+    reasons = tuple(
+        f"numbering-season-folder:S{season:02d}:{reading.value}"
+        for season, reading in readings.items()
+    )
+    decided = set(readings.values()) - {_FolderReading.SAME}
+    if len(decided) > 1 or _FolderReading.AMBIGUOUS in decided:
+        return None, (
+            *reasons,
+            "numbering-inference:no-unique-compatible-mode",
+        )
+    mode = (
+        NumberingMode.ABSOLUTE
+        if _FolderReading.ABSOLUTE in decided
+        else NumberingMode.AIRED
+    )
+    return mode, (*reasons, f"numbering-selected:{mode.value}")
+
+
 def infer_group_numbering_mode(
     parses: tuple[ParseResult, ...],
     catalog: ProviderEpisodeCatalog,
@@ -366,6 +465,14 @@ def infer_group_numbering_mode(
             attempted=True,
             mode=None,
             reasons=tuple(reasons),
+        )
+
+    if dual and all(_is_season_folder_evidence(parse) for parse in dual):
+        mode, folder_reasons = _infer_season_folder_mode(dual, catalog)
+        return NumberingModeInference(
+            attempted=True,
+            mode=mode,
+            reasons=(*reasons, *folder_reasons),
         )
 
     winners = tuple(
