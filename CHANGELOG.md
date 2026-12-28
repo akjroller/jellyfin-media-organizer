@@ -44,6 +44,8 @@ All notable public changes will be documented in this file. The project follows 
   review as before. Disc images (`.iso`), DVD streams (`.vob`), anything inside
   a `BDMV`, `VIDEO_TS`, or `HVDVD_TS` folder, and rarer containers stay in
   `skipped.csv` and are never moved.
+- `jmo doctor` now fails when the Shows or destination folder is itself a link,
+  as `jmo plan` always did, and names the real folder to use instead.
 - Plan validation now enforces the published plan schema inside each
   record's `show`, `parse`, and `evidence` objects, companion extensions,
   and provenance digests. Plans written by JMO already conform; only

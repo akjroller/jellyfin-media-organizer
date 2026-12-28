@@ -6,11 +6,15 @@ from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from jellyfin_show_organizer.audit_commands import (
     run_inspect,
     run_report,
     run_review_status,
 )
+from jellyfin_show_organizer.inventory import InventoryScanError
+from jellyfin_show_organizer.planner import PlanningConfig, execute_plan
 from jellyfin_show_organizer.user_commands import (
     run_demo,
     run_doctor,
@@ -66,6 +70,43 @@ def test_doctor_reports_missing_source(tmp_path: Path, capsys) -> None:
         == 2
     )
     assert "source_exists" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("linked", ["Shows", "Organized"])
+def test_doctor_and_plan_both_refuse_a_linked_root(
+    tmp_path: Path, capsys, linked: str
+) -> None:
+    roots = {}
+    for name in ("Shows", "Organized"):
+        roots[name] = tmp_path / name
+        roots[name].mkdir()
+    link = tmp_path / "Link"
+    try:
+        link.symlink_to(roots[linked], target_is_directory=True)
+    except OSError as exc:
+        pytest.skip(f"symlinks are unavailable: {exc}")
+    target = roots[linked].resolve()
+    roots[linked] = link
+
+    assert (
+        run_doctor(
+            roots["Shows"], roots["Organized"], tmp_path / "state", tmp_path / "cache"
+        )
+        == 2
+    )
+    check = "source" if linked == "Shows" else "destination"
+    assert f"FAIL  {check}_is_not_link: {link} is a link; use {target} instead" in (
+        capsys.readouterr().out
+    )
+    with pytest.raises((InventoryScanError, ValueError), match="symlink or junction"):
+        execute_plan(
+            PlanningConfig(
+                shows_root=roots["Shows"],
+                destination_root=roots["Organized"],
+                output_dir=tmp_path / "audit",
+                cache_dir=tmp_path / "cache",
+            )
+        )
 
 
 def test_init_creates_reusable_state_without_overwriting(
