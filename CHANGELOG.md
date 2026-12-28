@@ -20,6 +20,14 @@ All notable public changes will be documented in this file. The project follows 
   token, and its own journal. Only completely empty folders that held moved
   files (and their parents below the Shows root) are removed, deepest first.
   `jmo restore-pruned-dirs` recreates them so `jmo rollback` keeps working.
+- Episodes numbered without a season, such as `Season 2/Episode 05.mkv`,
+  `Season 2/Show - 05.mkv`, or `Show S2 - 05.mkv`, are no longer planned as
+  season 1. A season in the filename decides the season. For a season folder,
+  the provider catalog decides whether the files count per season or use
+  absolute numbers, and a number that fits both stays unresolved.
+- `1x01-03` and `1x01-1x03` now cover every episode in the range instead of
+  only the first. In `S01E05 - 10`, an unpadded number after a spaced dash is
+  read as a range only when it is the next episode; otherwise it is the title.
 - Jellyfin episode files now move with their episode: `<video filename>.nfo`
   and `<video filename>-thumb.<image>` are renamed to the new episode filename
   in the same operation group, so apply and rollback treat them like
