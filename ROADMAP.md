@@ -13,7 +13,7 @@ The current release includes deterministic planning, hash-bound review sessions,
 - **Provider and cache improvements:** make identity, freshness, offline replay, and provider failures clear without leaking credentials or caches.
 - **Cross-platform packaging:** test supported Python versions and Windows, macOS, and Linux without machine-specific assumptions.
 - **Recovery and rollback:** strengthen journal verification, resume, rollback, and uncertain-state diagnostics while keeping mutation explicit.
-- **Future movie-library support:** design a provider-neutral movie domain with collision, review, sidecar, and recovery rules before mutation support.
+- **One-command use:** keep `jmo organize` working on messy real-world folders of movies and shows with no setup. Next: disc folders (`BDMV`, `VIDEO_TS`), moves between drives, and optional online lookup for movies without a year.
 
 ## Proposing work
 

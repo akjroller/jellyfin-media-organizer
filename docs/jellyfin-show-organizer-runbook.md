@@ -135,7 +135,7 @@ ExampleMedia/
   Reports/     <- generated state belongs outside the active Shows tree
 ```
 
-The primary inventory is video-led. Current inventory code plans `.mkv`, `.mp4`, `.avi`, `.m4v`, `.mov`, `.webm`, `.wmv`, `.ts`, `.m2ts`, `.mts`, `.mpg`, and `.mpeg` videos and must not follow symlinks or junctions outside the authorized root. Disc images (`.iso`), DVD streams (`.vob`), any video inside a `BDMV`, `VIDEO_TS`, or `HVDVD_TS` folder, and rarer containers (such as `.flv` or `.rmvb`) are never moved; they are listed in `skipped.csv` together with excluded samples, and counted as `skipped_unsupported_videos` and `skipped_samples` in `summary.txt`.
+The primary inventory is video-led. Current inventory code plans `.mkv`, `.mp4`, `.avi`, `.m4v`, `.mov`, `.webm`, `.wmv`, `.ts`, `.m2ts`, `.mts`, `.mpg`, and `.mpeg` videos and must not follow symlinks or junctions outside the authorized root. Disc images (`.iso`), DVD streams (`.vob`), any video inside a `BDMV`, `VIDEO_TS`, or `HVDVD_TS` folder, and rarer containers (such as `.flv` or `.rmvb`) are never moved; they are listed in `skipped.csv` together with excluded samples, and counted as `skipped_unsupported_videos` and `skipped_samples` in `summary.txt`. Videos in folders named `Artwork`, `Metadata`, `Movies`, `Quarantine`, or `Subtitles` are listed there too, with status `ignored-folder`, and counted as `skipped_in_ignored_folders`.
 
 Subtitle sidecars are a companion planning layer rather than independent episode discovery. The current sidecar primitive recognizes `.srt`, `.ass`, `.ssa`, `.vtt`, `.sub`, and `.idx`, preserves supported language/default/forced/SDH/CC suffixes, keeps `.idx` + `.sub` pairs together, and leaves ambiguous associations unresolved. It does not move or rename sidecars.
 

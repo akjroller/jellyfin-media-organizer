@@ -1,8 +1,51 @@
 # Jellyfin Media Organizer (JMO)
 
-A plan-first Python CLI for organizing media into Jellyfin-friendly layouts. The current implementation is deliberately focused on **TV shows** while the planning and safety model is built out.
+Point JMO at a messy folder of movies, shows, or both, and it sorts them into a layout Jellyfin can scan.
 
-## Try JMO in five minutes (without your media)
+```text
+jmo organize "D:\Media"
+```
+
+It looks through the folder, shows you what would move, and asks once. Then it moves and renames:
+
+```text
+Before                                            After
+The.Movie.1999.1080p.BluRay.x264/movie.mkv        Movies/The Movie (1999)/The Movie (1999).mkv
+Example.Show.S01E02.720p.mkv                      Shows/Example Show (2015)/Season 01/Example Show (2015) S01E02 - Second.mkv
+```
+
+- **Nothing is deleted or overwritten.** `jmo undo` puts every file back where it was.
+- **Anything unclear stays where it is.** JMO tells you why, and the rest still gets organized.
+- **Run it again any time** you add files. What is already in place is left alone.
+- Subtitles, posters, and `.nfo` files go along with their movie or show.
+
+Useful options: `--dry-run` only shows the moves, `--to FOLDER` puts the library somewhere else on the same drive, and `--yes` skips the question. Running `jmo` with nothing after it asks for the folder. See [Organize a folder](docs/organize.md) for the details.
+
+## Quick start
+
+You need Python 3.12 or newer. `jmo organize` is newer than the v0.4.1 release on PyPI, so install it from this repository for now.
+
+Windows PowerShell:
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install "git+https://github.com/akjroller/jellyfin-media-organizer.git"
+.\.venv\Scripts\jmo.exe organize "D:\Media"
+```
+
+macOS and Linux:
+
+```bash
+python3 -m venv .venv
+./.venv/bin/python -m pip install "git+https://github.com/akjroller/jellyfin-media-organizer.git"
+./.venv/bin/jmo organize ~/Media
+```
+
+When it finishes, it prints the folders to add in Jellyfin under Dashboard > Libraries.
+
+The rest of this page covers the step-by-step workflow for TV shows, where every decision is reviewed and approved by hash before anything moves.
+
+## Try the reviewed workflow in five minutes (without your media)
 
 The safest way to evaluate JMO is with its disposable synthetic demo. It never
 reads your library, never calls a provider, and never changes files outside the
@@ -56,23 +99,22 @@ The complete fabricated walkthrough, including duplicate, held, extra, sidecar,
 and ambiguous examples, is in the [synthetic case study](docs/synthetic-case-study.md).
 To report a problem safely, see [Getting help](docs/getting-started.md#getting-help-and-reporting-problems).
 
-JMO is not a universal media manager yet. It is a TV-show-focused, plan-first
-tool for people who want to inspect and review a proposed Jellyfin layout before
-anything can move.
+The reviewed workflow covers TV shows only. It is for people who want to inspect
+and approve a proposed Jellyfin layout record by record before anything can move.
 
-For a real library, the simplest entrypoint is the guided wizard:
+For a real library, the simplest way into it is the guided wizard:
 
 ```powershell
-.\.venv\Scripts\jmo.exe
+.\.venv\Scripts\jmo.exe wizard
 ```
 
-With no subcommand, JMO walks through setup, doctor, planning, review, and the
+The wizard walks through setup, doctor, planning, review, and the
 read-only apply check. The wizard stops there and prints the exact artifacts for
 the explicit `jmo apply` command; it never performs a media mutation itself.
 Advanced users and automation can continue to use the explicit `plan`, `review`,
 `inspect`, and `apply` commands.
 
-JMO is intentionally conservative: planning and review remain non-mutating, while `jmo apply` is an explicitly gated executor for one exact reviewed plan. Apply permits only same-filesystem, atomic, no-overwrite renames for `matched` and `extra` operation groups. It never copies across filesystems, overwrites, deletes, quarantines, or moves duplicate/held/ignored records.
+This workflow is intentionally conservative: planning and review remain non-mutating, while `jmo apply` is an explicitly gated executor for one exact reviewed plan. Apply permits only same-filesystem, atomic, no-overwrite renames for `matched` and `extra` operation groups. It never copies across filesystems, overwrites, deletes, quarantines, or moves duplicate/held/ignored records.
 
 ## Current capabilities
 
@@ -200,9 +242,11 @@ preflight, approval, journaling, or rollback requirements.
 
 ## Safety boundary
 
-The current implementation is **Shows-only**. Do not point it at a Movies directory, a mixed media root, or a parent directory containing unrelated media.
+`jmo organize` handles movies and shows. It uses the same journaled, no-overwrite moves as `jmo apply`, but asks one plain question instead of requiring hash approvals.
 
-Planning, review, preflight, and `jmo apply --check-only` are read-only with respect to media. A successful plan or completed review is not authorization to mutate files. Mutation requires the explicit `apply` subcommand, three exact approval values, a root-bound confirmation token, a journal outside the media roots, and successful live revalidation.
+The reviewed workflow (`plan`, `review`, `apply`) is **Shows-only**. Do not point it at a Movies directory, a mixed media root, or a parent directory containing unrelated media.
+
+Planning, review, preflight, and `jmo apply --check-only` are read-only with respect to media. A successful plan or completed review is not authorization to mutate files. In this workflow, mutation requires the explicit `apply` subcommand, three exact approval values, a root-bound confirmation token, a journal outside the media roots, and successful live revalidation.
 
 Apply eligibility is status-based. Only `matched` and `extra` video records plus their `associated` companions may move. A duplicate loser can retain the collided destination as audit evidence, so implementations and operators must never interpret a non-null destination as movement eligibility.
 
@@ -212,6 +256,7 @@ Repository examples and tests use synthetic paths and fixtures. Real library inv
 
 Using JMO:
 
+- [Organize a folder](docs/organize.md): the one-command way, for movies and shows
 - [Getting started](docs/getting-started.md): install, plan, review, apply, and getting help
 - [Non-mutating review workflow](docs/review-workflow.md)
 - [Apply safety contract](docs/apply-safety-contract.md): approval, recovery, rollback, quarantine, and folder cleanup
