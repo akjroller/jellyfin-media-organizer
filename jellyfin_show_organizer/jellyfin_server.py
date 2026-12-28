@@ -4,7 +4,8 @@ This is the only module that talks to a Jellyfin server.  It sends one
 ``POST /Library/Refresh`` request authenticated with an API key in Jellyfin's
 ``Authorization: MediaBrowser Token="..."`` scheme.  The key is read from the
 environment by callers, is never placed in a URL, and never appears in any
-message or exception this module produces.
+message or exception this module produces.  Redirects are refused, because
+following one would send the key on to whatever address the answer names.
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ from collections.abc import Callable
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit, urlunsplit
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 JELLYFIN_URL_ENV = "JMO_JELLYFIN_URL"
 JELLYFIN_API_KEY_ENV = "JMO_JELLYFIN_API_KEY"
@@ -25,6 +26,15 @@ Opener = Callable[..., Any]
 
 class JellyfinRefreshError(RuntimeError):
     """Raised when the library refresh could not be requested."""
+
+
+class _RefuseRedirects(HTTPRedirectHandler):
+    def redirect_request(self, *_args: Any, **_kwargs: Any) -> None:
+        """Follow nothing; urllib then raises the 3xx answer as an HTTPError."""
+
+
+def _open_without_redirects(request: Request, *, timeout: float) -> Any:
+    return build_opener(_RefuseRedirects).open(request, timeout=timeout)
 
 
 def normalize_server_url(value: str) -> str:
@@ -79,7 +89,7 @@ def refresh_libraries(
         headers={"Authorization": f'MediaBrowser Token="{key}"'},
     )
     try:
-        with (opener or urlopen)(request, timeout=timeout) as response:
+        with (opener or _open_without_redirects)(request, timeout=timeout) as response:
             status = getattr(response, "status", 204)
     except HTTPError as exc:
         if exc.code in {401, 403}:
@@ -87,6 +97,12 @@ def refresh_libraries(
                 f"Jellyfin rejected the API key (HTTP {exc.code}); check "
                 f"{JELLYFIN_API_KEY_ENV} and that the key belongs to an "
                 "administrator"
+            ) from None
+        if 300 <= exc.code < 400:
+            raise JellyfinRefreshError(
+                f"the server at {base} redirected the request (HTTP {exc.code}); "
+                "the API key was not sent on. Use the final Jellyfin address, "
+                "such as https:// instead of http://"
             ) from None
         raise JellyfinRefreshError(
             f"Jellyfin refused the refresh request (HTTP {exc.code})"

@@ -7,7 +7,8 @@ import json
 from email.message import Message
 from typing import Any
 from urllib.error import HTTPError, URLError
-from urllib.request import Request
+from urllib.request import HTTPHandler, ProxyHandler, Request, build_opener
+from urllib.response import addinfourl
 
 import pytest
 
@@ -116,7 +117,7 @@ def test_cli_reads_server_and_key_from_the_environment(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     recorder = Recorder()
-    monkeypatch.setattr(jellyfin_server, "urlopen", recorder)
+    monkeypatch.setattr(jellyfin_server, "_open_without_redirects", recorder)
     monkeypatch.setenv("JMO_JELLYFIN_URL", "http://media.invalid:8096")
     monkeypatch.setenv("JMO_JELLYFIN_API_KEY", KEY)
 
@@ -144,7 +145,9 @@ def test_cli_failures_never_print_the_key(
     assert main(["jellyfin-refresh"]) == JELLYFIN_REFRESH_FAILED_EXIT
     assert "pass --server" in capsys.readouterr().err
 
-    monkeypatch.setattr(jellyfin_server, "urlopen", Recorder(_http_error(401)))
+    monkeypatch.setattr(
+        jellyfin_server, "_open_without_redirects", Recorder(_http_error(401))
+    )
     assert (
         main(["jellyfin-refresh", "--server", "http://media.invalid"])
         == JELLYFIN_REFRESH_FAILED_EXIT
@@ -152,3 +155,38 @@ def test_cli_failures_never_print_the_key(
     captured = capsys.readouterr()
     assert "rejected the API key" in captured.err
     assert KEY not in captured.err + captured.out
+
+
+class _RedirectingTransport(HTTPHandler):
+    """Stands in for the network: records requests and always redirects."""
+
+    def __init__(self, status: int) -> None:
+        super().__init__()
+        self.status = status
+        self.seen: list[str] = []
+
+    def http_open(self, req: Request) -> Any:
+        self.seen.append(req.full_url)
+        headers = Message()
+        headers["Location"] = "http://elsewhere.invalid/Library/Refresh"
+        response = addinfourl(io.BytesIO(), headers, req.full_url, self.status)
+        response.msg = "redirect"  # type: ignore[attr-defined]
+        return response
+
+
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+def test_the_key_never_follows_a_redirect(
+    monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    transport = _RedirectingTransport(status)
+    monkeypatch.setattr(
+        jellyfin_server,
+        "build_opener",
+        lambda *handlers: build_opener(ProxyHandler({}), transport, *handlers),
+    )
+
+    with pytest.raises(JellyfinRefreshError, match="redirected the request") as raised:
+        refresh_libraries("http://media.invalid", KEY)
+
+    assert transport.seen == ["http://media.invalid/Library/Refresh"]
+    assert KEY not in str(raised.value)
