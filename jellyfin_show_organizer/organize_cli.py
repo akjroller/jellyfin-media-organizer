@@ -7,7 +7,7 @@ import io
 import os
 import sys
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
 
@@ -35,6 +35,7 @@ from .planner import http_json_getter
 from .provider_aliases import TvmazeAliasProviderAdapter
 from .providers import AutoProviderAdapter, MetadataProvider, TmdbProviderAdapter
 from .tmdb_cache import TmdbCatalogCache, tmdb_http_getter
+from .torrents import files_in_use
 from .tvmaze_cache import JsonGetter, TvmazeCatalogCache
 
 ORGANIZE_FAILED_EXIT = 2
@@ -105,6 +106,31 @@ def _destination(value: str | None, source: Path) -> Path:
             raise OrganizeError(f"the folder {path.parent} doesn't exist")
         return path.parent.resolve(strict=True) / path.name
     return _media_folder(str(path), "the --to folder")
+
+
+def _files_to_keep(
+    source: Path, skip: Iterable[str], move_torrents: bool
+) -> dict[Path, str]:
+    """Paths that must stay put, each with the reason shown in the preview."""
+
+    keep: dict[Path, str] = {}
+    if not move_torrents:
+        torrents = files_in_use()
+        keep.update(
+            dict.fromkeys(torrents.paths, "qBittorrent still uses it for a torrent")
+        )
+        if torrents.unreadable:
+            print(
+                "Warning: couldn't read part of qBittorrent's list, so files it still "
+                "shares may be in the moves below. Use --skip to keep them in place."
+            )
+    for value in skip:
+        path = Path(clean_path_text(value)).expanduser()
+        path = path if path.is_absolute() else source / path
+        if not os.path.lexists(path):
+            raise OrganizeError(f"the --skip path doesn't exist: {path}")
+        keep[path.parent.resolve(strict=True) / path.name] = "you asked to skip it"
+    return keep
 
 
 def _plural(count: int, word: str) -> str:
@@ -205,6 +231,8 @@ def organize(
     assume_yes: bool = False,
     dry_run: bool = False,
     offline: bool = False,
+    skip: Iterable[str] = (),
+    move_torrents: bool = False,
     state_dir: Path | None = None,
     getter: JsonGetter = http_json_getter,
     input_fn: Callable[[str], str] | None = None,
@@ -221,6 +249,7 @@ def organize(
             print("The last run stopped partway. Tidied it up; carrying on from there.")
 
     print(f"Looking through {source} ...")
+    keep = _files_to_keep(source, skip, move_torrents)
     guard = _OutageGuard(getter)
     cache = state / "cache"
     plan = build_organize_plan(
@@ -228,6 +257,7 @@ def organize(
         destination,
         _provider(cache, guard, offline),
         progress=_show_progress,
+        keep=keep,
     )
     if not plan.moves and not plan.already_placed and not plan.left_alone:
         print("No videos found there.")
@@ -342,6 +372,8 @@ def _run_organize(args: argparse.Namespace) -> int:
             to=cast(str | None, args.to),
             assume_yes=bool(args.yes),
             dry_run=bool(args.dry_run),
+            skip=cast(list[str], args.skip),
+            move_torrents=bool(args.move_torrents),
             offline=bool(args.offline),
             state_dir=cast(Path | None, args.state_dir),
         )
@@ -395,6 +427,18 @@ def register_organize_commands(subparsers: Any) -> None:
         "--offline",
         action="store_true",
         help="Don't look shows up online; use earlier lookups and the file names.",
+    )
+    parser.add_argument(
+        "--skip",
+        metavar="PATH",
+        action="append",
+        default=[],
+        help="Leave this file or folder where it is. Can be used more than once.",
+    )
+    parser.add_argument(
+        "--move-torrents",
+        action="store_true",
+        help="Also move files that qBittorrent still uses, which stops their torrents.",
     )
     parser.add_argument(
         "--state-dir",

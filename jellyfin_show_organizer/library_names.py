@@ -174,6 +174,8 @@ _LEADING_SITE = re.compile(
 _INITIALS = re.compile(r"(?<![A-Za-z0-9])(?:[A-Za-z]\.){3,}")
 _SPACED_INITIALS = re.compile(r"(?<!\S)[A-Z](?: [A-Z]){2,}(?!\S)")
 _TRAILING_ARTICLE = re.compile(r"^(?P<rest>.+), (?P<article>The|A|An)$", re.IGNORECASE)
+# Only the characters that destination.py escapes, so "~2020" stays as it is.
+_ESCAPE = re.compile(r"~(?:~|(?P<code>00(?:[01][0-9A-F]|2[02AEF]|3[ACEF]|5C|7C)))")
 _WINDOWS_RESERVED = re.compile(r"^(?:con|prn|aux|nul|com\d|lpt\d)(?=\.|$)", re.I)
 _MAX_COMPONENT = 180
 
@@ -319,10 +321,20 @@ def _without_leading_group(value: str) -> str:
     return value
 
 
+def decode_escapes(value: str) -> str:
+    """Undo the ``~003A`` spelling ``jmo apply`` uses for unsafe characters."""
+
+    return _ESCAPE.sub(
+        lambda m: "~" if m.group("code") is None else chr(int(m.group("code"), 16)),
+        value,
+    )
+
+
 def clean_title(value: str) -> str:
     """Turn ``the.big_lebowski`` style text into a readable title."""
 
-    text = _without_leading_group(unicodedata.normalize("NFC", value))
+    text = decode_escapes(unicodedata.normalize("NFC", value))
+    text = _without_leading_group(text)
     separated = "." in text or "_" in text
     if "_" in text:
         text = text.replace("_", " ")
@@ -336,7 +348,8 @@ def clean_title(value: str) -> str:
         )
         for _, end in reversed(initials):
             text = f"{text[:end]} {text[end:]}"
-        if not separated:
+        # One hyphen between capitals belongs to the name, as in "Spider-Man".
+        if not separated and (text.count("-") > 1 or text == text.casefold()):
             text = text.replace("-", " ")
     text = re.sub(r"\s+", " ", text).strip(" -([{,~")
     text = _SPACED_INITIALS.sub(lambda m: m.group().replace(" ", ".") + ".", text)
@@ -413,6 +426,7 @@ def strip_part(stem: str) -> tuple[str, int | None]:
 def parse_movie_name(name: str, *, latest_year: int) -> MovieName:
     """Read a movie title, year, and version from one file stem or folder name."""
 
+    name = decode_escapes(name)
     provider_tag = _provider_tag(name)
     text = _without_leading_group(_PROVIDER_ID.sub(" ", name).strip())
     tags = [

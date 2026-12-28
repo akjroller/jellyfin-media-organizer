@@ -15,6 +15,7 @@ from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date
+from difflib import SequenceMatcher
 from pathlib import Path, PurePosixPath
 
 from .destination import DestinationPolicy
@@ -28,6 +29,7 @@ from .inventory import (
 from .library_names import (
     MovieName,
     clean_title,
+    decode_escapes,
     extra_folder,
     extra_from_filename,
     has_year_after_number,
@@ -83,8 +85,26 @@ _SYSTEM_FOLDERS = frozenset(
 _SEASON_ARTWORK = re.compile(
     r"^season(?:\d{1,4}|-all|-specials)(?:-[a-z]+)?$", re.IGNORECASE
 )
+_LATER_VOLUME = re.compile(r"\.part(?!0*1\.)\d+\.rar$", re.IGNORECASE)
+_SUBTITLE_ARCHIVE = re.compile(
+    r"(?:^|[ ._-])subs?(?:titles?)?(?=[ ._-])", re.IGNORECASE
+)
 _LEADING_EPISODE = re.compile(
     r"^(?:e|ep|episode)?[ ._-]*(?P<episode>\d{1,3})(?!\d)", re.I
+)
+_ORGANIZED_EPISODE = re.compile(
+    r"^(?P<show>.+?) S(?P<season>\d{2,4})E(?P<first>\d{2,4})"
+    r"(?:-E(?P<last>\d{2,4}))?(?: - (?P<title>.+))?$"
+)
+_HALF_EPISODE = re.compile(
+    r"(?<![a-z])(?:e|ep|episode?)[ ._-]*(?P<half>\d{1,4}[a-d])(?![a-z0-9])", re.I
+)
+# "s01e14 - 11001001": a title the filename parser takes for release noise.
+_NUMBER_TITLE = re.compile(
+    r"(?i)s\d{1,2}[ ._-]*e\d{1,3}[ ._-]+(?P<title>\d{5,})(?![a-z0-9])"
+)
+_MARKED_EPISODE = re.compile(
+    r"(?<![a-z])(?:ep|episode)[ ._-]*(?P<episode>\d{1,3})(?![a-z0-9])", re.I
 )
 _LANGUAGES = {
     "arabic": "ar",
@@ -132,6 +152,15 @@ _LANGUAGE_CODES = frozenset(_LANGUAGES.values()) | {
     "swe",
     "zho",
 }
+_SMALL_WORDS = frozenset(
+    {"a", "an", "and", "at", "for", "in", "is", "it", "of", "on", "part", "the", "to"}
+)
+# Words that describe a release. A "title" made only of these isn't one.
+_RELEASE_WORDS = frozenset(
+    "adn amzn atvp audio bd bdrip cr dl dsnp dual dub dubbed dvd eng english hdtv "
+    "hmax hulu japanese jpn multi nf pcok proper raw repack sub subbed subs tv "
+    "uncensored web webrip".split()
+)
 _COUNTRY_WORDS = frozenset({"au", "ca", "nz", "uk", "us", "usa"})
 _SUBTITLE_FLAGS = frozenset({"cc", "default", "forced", "sdh"})
 
@@ -165,6 +194,7 @@ class FolderScan:
     videos: tuple[MediaFile, ...]
     others: tuple[MediaFile, ...]
     skipped: tuple[tuple[str, str], ...]
+    packed: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -215,6 +245,7 @@ class _Episode:
     strong: bool
     season_folder: str | None
     show_folder: str | None
+    organized: bool
 
 
 @dataclass(slots=True)
@@ -236,18 +267,61 @@ class _Placement:
     title_folder: str
     source_folder: str | None
     note: str | None = None
+    numbers: tuple[tuple[int, int], ...] = ()
+
+
+@dataclass(slots=True)
+class _Candidate:
+    """One file that could become a given episode."""
+
+    episode: _Episode
+    destination: str
+    title: str
+    title_folder: str
+    note: str | None
+    numbers: tuple[tuple[int, int], ...] = ()
 
 
 # --------------------------------------------------------------------------
 # Scanning
 
 
-def scan_folder(root: Path) -> FolderScan:
-    """List every file below ``root`` without following links."""
+def _packed_videos(folder: str, names: Iterable[str]) -> list[str]:
+    """The first volume of each RAR set that seems to hold a missing video."""
+
+    kept = [name for name in names if not name.startswith(".")]
+    if is_subtitle_folder(PurePosixPath(folder).name) or any(
+        PurePosixPath(name).suffix.casefold() in VIDEO_EXTENSIONS
+        and not is_sample(f"{folder}/{name}" if folder else name)
+        for name in kept
+    ):
+        return []
+    return [
+        name
+        for name in kept
+        if name.casefold().endswith(".rar")
+        and not _LATER_VOLUME.search(name)
+        and not _SUBTITLE_ARCHIVE.search(name)
+    ]
+
+
+def _path_key(path: str | Path) -> str:
+    return path_identity(os.path.normpath(path))
+
+
+def scan_folder(root: Path, keep: Mapping[str, str] | None = None) -> FolderScan:
+    """List every file below ``root`` without following links.
+
+    ``keep`` maps absolute paths, as ``_path_key`` spells them, to the reason
+    that file or folder has to stay where it is.
+    """
+
+    keep = keep or {}
 
     videos: list[MediaFile] = []
     others: list[MediaFile] = []
     skipped: list[tuple[str, str]] = []
+    archives: list[str] = []
 
     def walk(directory: Path, relative: str) -> None:
         try:
@@ -264,6 +338,7 @@ def scan_folder(root: Path) -> FolderScan:
                 (relative or ".", "DVD/Blu-ray folders aren't supported yet")
             )
             return
+        packed = set(_packed_videos(relative, (entry.name for entry in entries)))
         for entry in entries:
             path = f"{relative}/{entry.name}" if relative else entry.name
             extension = PurePosixPath(entry.name).suffix.casefold()
@@ -273,6 +348,11 @@ def scan_folder(root: Path) -> FolderScan:
                 if is_link(Path(entry.path), entry_is_symlink=entry.is_symlink()):
                     if is_video:
                         skipped.append((path, "it's a link, not a real file"))
+                    continue
+                kept = keep.get(_path_key(entry.path)) if keep else None
+                if kept is not None:
+                    if is_video or entry.is_dir(follow_symlinks=False):
+                        skipped.append((path, kept))
                     continue
                 if entry.is_dir(follow_symlinks=False):
                     if (
@@ -284,6 +364,9 @@ def scan_folder(root: Path) -> FolderScan:
                 if entry.name.startswith(".") or not entry.is_file(
                     follow_symlinks=False
                 ):
+                    continue
+                if entry.name in packed:
+                    archives.append(path)
                     continue
                 if extension in UNSUPPORTED_VIDEO_EXTENSIONS:
                     skipped.append((path, f"{extension} files aren't supported yet"))
@@ -310,7 +393,7 @@ def scan_folder(root: Path) -> FolderScan:
                 videos.append(item)
 
     walk(root, "")
-    return FolderScan(tuple(videos), tuple(others), tuple(skipped))
+    return FolderScan(tuple(videos), tuple(others), tuple(skipped), tuple(archives))
 
 
 # --------------------------------------------------------------------------
@@ -417,16 +500,48 @@ def _split_show_title(value: str, latest_year: int) -> tuple[str, int | None]:
     return parsed.title, parsed.year
 
 
+def _organized_parse(file: MediaFile, folders: _Folders) -> ParseResult | None:
+    """What an already organized file says: ``Show/Season 01/Show S01E02 - Name``."""
+
+    match = _ORGANIZED_EPISODE.match(file.pure.stem)
+    if (
+        match is None
+        or folders.title is None
+        or folders.season != int(match.group("season"))
+        or name_key(decode_escapes(match.group("show")))
+        != name_key(decode_escapes(folders.title))
+    ):
+        return None
+    first = int(match.group("first"))
+    last = int(match.group("last") or first)
+    if not first <= last < first + 20:
+        return None
+    title = match.group("title")
+    return replace(
+        parse_video_path(file.pure.name),
+        season=folders.season,
+        episodes=tuple(range(first, last + 1)),
+        absolute_episode=None,
+        absolute_episodes=(),
+        title_hint=decode_escapes(title) if title else None,
+    )
+
+
 def _episode_parse(file: MediaFile, folders: _Folders) -> tuple[ParseResult, bool]:
     """Episode numbers from the filename, with a season folder filling the gap."""
 
     parse = parse_video_path(file.pure.name)
+    if parse.title_hint is None and (digits := _NUMBER_TITLE.search(file.pure.stem)):
+        parse = replace(parse, title_hint=digits.group("title"))
     if parse.season is not None and parse.episodes:
         return parse, True
     if folders.season is not None:
         number = parse.absolute_episode
         title_hint = parse.title_hint
         leading = _LEADING_EPISODE.match(file.pure.stem)
+        marked = _MARKED_EPISODE.search(file.pure.stem)
+        if number is None and leading is None and marked is not None:
+            leading = marked  # "Show Ep 05 'Name'"
         # In "05 - 13 Stitches" the first number is the episode, unless it is
         # the show itself, as in "24 - 05".
         numbered_first = name_key(parse.series_hint or "").isdigit() and name_key(
@@ -436,7 +551,8 @@ def _episode_parse(file: MediaFile, folders: _Folders) -> tuple[ParseResult, boo
             if leading is not None:
                 number = int(leading.group("episode"))
                 rest = file.pure.stem[leading.end() :].strip(" ._-")
-                title_hint = clean_title(rest) if rest else None
+                name = parse_movie_name(rest, latest_year=0).title if rest else ""
+                title_hint = name.strip(" '\"") or None
         if number:
             # The show engine decides from the provider catalog whether such a
             # number counts within the season, so it stays a season-bound hint.
@@ -468,6 +584,23 @@ def _looks_like_episode(
         return not (has_year_after_number(stem) and context != SHOWS)
     if context == MOVIES:
         return False
+    numbered = (
+        parse.absolute_episode is not None
+        or bool(parse.absolute_episodes)
+        or parse.special_episode is not None
+        or parse.episode_date is not None
+    )
+    if folders.season is None and not numbered and folders.title is not None:
+        # A movie's own release folder that ended up among the shows.
+        above = parse_movie_name(folders.title, latest_year=movie.year or 0)
+        if (
+            movie.year is not None
+            and movie.has_release_tags
+            and above.has_release_tags
+            and (name_key(above.title), above.year)
+            == (name_key(movie.title), movie.year)
+        ):
+            return False
     if context == SHOWS or folders.season is not None:
         return True
     if parse.episode_date is not None:
@@ -606,7 +739,14 @@ def _place_movies(
             if movie.name.part is not None:
                 stem = f"{stem}-part{movie.name.part}"
             extension = movie.file.pure.suffix.casefold()
-            versions[_join(title_folder, stem) + extension].append(movie)
+            destination = _join(title_folder, stem) + extension
+            if tag is not None and len(group) == 1:
+                # The ID only has to be in the folder name.
+                plain = replace(group[0].name, title=title, provider_tag=None)
+                bare = plain.folder_name + stem[len(folder) :]
+                if (movie.file.folder, movie.file.pure.stem) == (title_folder, bare):
+                    destination = movie.file.path
+            versions[destination].append(movie)
         by_stem: dict[str, list[tuple[str, _Movie]]] = defaultdict(list)
         for destination, candidates in versions.items():
             for movie in candidates:
@@ -650,14 +790,17 @@ def _keeps_label(movie: _Movie, group: list[_Movie]) -> bool:
     return bool(others - {label}) or re.sub(r"\d+p", "", label).strip() != ""
 
 
-def _best_copy(candidates: list[tuple[str, MediaFile]]) -> MediaFile:
-    """Prefer a file already in place, then resolution, then size."""
+def _best_copy(
+    candidates: list[tuple[str, MediaFile]], organized: frozenset[str] = frozenset()
+) -> MediaFile:
+    """Prefer a file already in place or organized, then resolution, then size."""
 
     def rank(item: tuple[str, MediaFile]) -> tuple[object, ...]:
         destination, file = item
         quality = parse_release_quality(file.path)
         return (
             destination == file.path,
+            file.path in organized,
             quality.resolution or 0,
             quality.remux,
             file.size,
@@ -683,7 +826,11 @@ def _episode_title(parse: ParseResult) -> str | None:
     if parse.title_hint is None:
         return None
     title = parse_movie_name(parse.title_hint, latest_year=0).title
-    return title if name_key(title) else None
+    if not name_key(title) or re.fullmatch(r"(?:19|20)\d{2}", title):
+        return None  # A lone year is the release's, not a title.
+    if set(name_key(title).split()) <= _RELEASE_WORDS:
+        return None
+    return title
 
 
 def _episode_destination(
@@ -713,6 +860,9 @@ class _ShowPlanner:
         self.overrides = load_overrides()
         self.placements: list[_Placement] = []
         self.left: list[LeftAlone] = []
+        self.candidates: dict[tuple[str, int, tuple[int, ...]], list[_Candidate]]
+        self.candidates = defaultdict(list)
+        self.winners: list[_Candidate] = []
 
     def place(self, episodes: list[_Episode]) -> None:
         groups = _group_shows(episodes)
@@ -720,6 +870,11 @@ class _ShowPlanner:
             if self.progress is not None:
                 self.progress(index, len(groups), group[0].title)
             self._place_show(group)
+        # Differently spelled folders can turn out to be one show, so copies are
+        # compared only once every folder has been read.
+        for (_, season, numbers), candidates in self.candidates.items():
+            self._keep_best(_episode_token(season, numbers), candidates)
+        self._drop_overlaps()
 
     def _resolve(
         self, key: str, title: str, parses: list[ParseResult]
@@ -805,20 +960,24 @@ class _ShowPlanner:
         name = safe_name(name)
         title_folder = _join(group[0].prefix, name)
 
-        placed: dict[tuple[int, tuple[int, ...]], list[tuple[str, _Episode, bool]]]
-        placed = defaultdict(list)
         for episode in group:
             record = records.get(episode.file.path)
             season: int | None = None
             numbers: tuple[int, ...] = ()
             episode_title = _episode_title(episode.parse)
-            confirmed = False
+            confirmed = record is not None and bool(record.provider_episodes)
+            differs = False
+            if episode.organized:
+                self._place_organized(episode, record, name, title_folder)
+                continue
             if record is not None and record.provider_episodes:
                 season = record.provider_episodes[0].season
                 numbers = tuple(e.number for e in record.provider_episodes if e.number)
                 titles = [e.title for e in record.provider_episodes if e.title]
-                episode_title = " + ".join(dict.fromkeys(titles)) or None
-                confirmed = True
+                found_title = " + ".join(dict.fromkeys(titles)) or None
+                differs = _titles_differ(episode_title, found_title)
+                if not differs:
+                    episode_title = found_title
             elif record is not None and record.status is TerminalStatus.SUSPICIOUS:
                 self.left.append(
                     LeftAlone(
@@ -859,31 +1018,123 @@ class _ShowPlanner:
                     destination,
                     f"{name} {_episode_token(season, numbers)}",
                 )
-            placed[(season, numbers)].append((destination, episode, confirmed))
+            self._offer(
+                season,
+                numbers,
+                _Candidate(
+                    episode=episode,
+                    destination=destination,
+                    title=name,
+                    title_folder=title_folder,
+                    note=(
+                        "the TV database has another title for this number"
+                        if differs
+                        else _episode_note(season, confirmed)
+                    ),
+                ),
+            )
 
-        for (season, numbers), candidates in placed.items():
-            winner = _best_copy([(d, e.file) for d, e, _ in candidates])
-            for destination, episode, confirmed in candidates:
-                if episode.file is not winner:
-                    self.left.append(
-                        LeftAlone(
-                            episode.file.path,
-                            f"another copy of {name} "
-                            f"{_episode_token(season, numbers)} is kept",
-                        )
-                    )
-                    continue
-                self.placements.append(
-                    _Placement(
-                        kind=SHOWS,
-                        title=name,
-                        file=episode.file,
-                        destination=destination,
-                        title_folder=title_folder,
-                        source_folder=episode.show_folder,
-                        note=_episode_note(season, confirmed),
+    def _place_organized(
+        self,
+        episode: _Episode,
+        record: PlanRecord | None,
+        name: str,
+        title_folder: str,
+    ) -> None:
+        """Keep an organized file's number and title; only its show may change."""
+
+        season, numbers = episode.parse.season, episode.parse.episodes
+        assert season is not None
+        title = episode.parse.title_hint
+        if title is None and record is not None:
+            found = record.provider_episodes
+            if tuple((e.season, e.number) for e in found) == tuple(
+                (season, number) for number in numbers
+            ):
+                title = " + ".join(dict.fromkeys(e.title for e in found if e.title))
+        destination = _episode_destination(
+            title_folder,
+            season,
+            numbers,
+            title,
+            episode.file.pure.suffix.casefold(),
+        )
+        if (
+            episode.parse.title_hint is not None
+            and PurePosixPath(destination).parent.as_posix() == episode.file.folder
+        ):
+            destination = episode.file.path
+        self._offer(
+            season,
+            numbers,
+            _Candidate(episode, destination, name, title_folder, None),
+        )
+
+    def _offer(
+        self, season: int, numbers: tuple[int, ...], candidate: _Candidate
+    ) -> None:
+        candidate.numbers = tuple((season, number) for number in numbers)
+        key = (path_identity(candidate.title_folder), season, numbers)
+        self.candidates[key].append(candidate)
+
+    def _keep_best(self, token: str, candidates: list[_Candidate]) -> None:
+        winner = _best_copy(
+            [(c.destination, c.episode.file) for c in candidates],
+            frozenset(c.episode.file.path for c in candidates if c.episode.organized),
+        )
+        best = next(c for c in candidates if c.episode.file is winner)
+        for candidate in candidates:
+            episode = candidate.episode
+            if episode.file is not winner:
+                own, kept = (_episode_title(c.episode.parse) for c in (candidate, best))
+                self.left.append(
+                    LeftAlone(
+                        episode.file.path,
+                        f"{candidate.title} {token} is already another file, "
+                        "with a different title"
+                        if _titles_differ(own, kept)
+                        else f"another copy of {candidate.title} {token} is kept",
                     )
                 )
+                continue
+            self.winners.append(candidate)
+
+    def _drop_overlaps(self) -> None:
+        """Keep ``S01E01-E02`` from joining a folder that has ``S01E01``."""
+
+        claimed: dict[tuple[str, int, int], str] = {}
+        for candidate in sorted(
+            self.winners,
+            key=lambda c: (not c.episode.organized, len(c.numbers), c.destination),
+        ):
+            episode = candidate.episode
+            keys = [
+                (path_identity(candidate.title_folder), season, number)
+                for season, number in candidate.numbers
+            ]
+            other = next((claimed[key] for key in keys if key in claimed), None)
+            if other is not None and not episode.organized:
+                self.left.append(
+                    LeftAlone(
+                        episode.file.path,
+                        f"part of it is already there as {other}",
+                    )
+                )
+                continue
+            name = PurePosixPath(candidate.destination).name
+            claimed.update(dict.fromkeys(keys, name))
+            self.placements.append(
+                _Placement(
+                    kind=SHOWS,
+                    title=candidate.title,
+                    file=episode.file,
+                    destination=candidate.destination,
+                    title_folder=candidate.title_folder,
+                    source_folder=episode.show_folder,
+                    note=candidate.note,
+                    numbers=candidate.numbers,
+                )
+            )
 
 
 def _episode_note(season: int, confirmed: bool) -> str | None:
@@ -892,6 +1143,22 @@ def _episode_note(season: int, confirmed: bool) -> str | None:
     if season >= 1900:
         return "seasons are numbered by year, so Jellyfin may not find its details"
     return None
+
+
+def _titles_differ(own: str | None, found: str | None) -> bool:
+    """Whether a file's title is clearly not the one its number stands for."""
+
+    if own is None or found is None:
+        return False
+    mine, theirs = (
+        {word for word in name_key(title).split() if word not in _SMALL_WORDS}
+        for title in (own, found)
+    )
+    return (
+        len(mine) > 1
+        and not mine & theirs
+        and SequenceMatcher(None, _compact(own), _compact(found)).ratio() < 0.5
+    )
 
 
 def _compact(title: str) -> str:
@@ -1021,6 +1288,8 @@ class _Companions:
                 continue
             if self._owns(video, file):
                 rest = file.pure.stem[len(video.pure.stem) :]
+                if rest.casefold() == video.pure.suffix.casefold():
+                    rest = ""  # "Movie.mkv.nfo" belongs to "Movie.mkv".
                 if extension in _SUBTITLES:
                     rest = _exact_subtitle_suffix(rest)
                 moves.append(Move(file, f"{base}{rest}{extension}"))
@@ -1128,7 +1397,9 @@ class _Planner:
         provider: MetadataProvider,
         progress: Callable[[int, int, str], None] | None,
         latest_year: int,
+        keep: Mapping[str, str],
     ) -> None:
+        self.keep = keep
         self.source_root = source_root
         self.destination_root = destination_root
         self.provider = provider
@@ -1166,13 +1437,28 @@ class _Planner:
             info = folders[video.path]
             context = self.layout.context(video)
             movie = parse_movie_name(video.pure.stem, latest_year=self.latest_year)
-            parse, strong = _episode_parse(video, info)
+            organized = _organized_parse(video, info)
+            parse, strong = (
+                (organized, True) if organized else _episode_parse(video, info)
+            )
             extra = info.extra or extra_from_filename(video.pure.stem)
             if extra is not None and not strong:
                 extras.append((video, info, extra))
                 continue
             if _looks_like_episode(video, parse, strong, info, context, movie):
-                self._add_episode(episodes, video, info, parse, strong)
+                half = _HALF_EPISODE.search(video.pure.stem)
+                if half is not None and organized is None:
+                    self.left.append(
+                        LeftAlone(
+                            video.path,
+                            f"it's only part of an episode ({half.group('half')}), "
+                            "which Jellyfin can't number",
+                        )
+                    )
+                    continue
+                self._add_episode(
+                    episodes, video, info, parse, strong, organized is not None
+                )
                 continue
             named = _movie_name(
                 video,
@@ -1200,6 +1486,7 @@ class _Planner:
         info: _Folders,
         parse: ParseResult,
         strong: bool,
+        organized: bool,
     ) -> None:
         title = _show_title(video, info, parse, self.latest_year)
         if title is None:
@@ -1228,6 +1515,7 @@ class _Planner:
                     if name_key(folder_title) == name_key(title[0])
                     else None
                 ),
+                organized=organized,
             )
         )
 
@@ -1382,8 +1670,46 @@ class _Planner:
             )
         return moves, in_place
 
+    def _report_archives(
+        self, archives: Iterable[str], placements: Iterable[_Placement]
+    ) -> None:
+        """List packed videos, telling apart those that were extracted before."""
+
+        present: set[tuple[str, int | None, int | None]] = set()
+        for placement in placements:
+            name = parse_movie_name(placement.title, latest_year=self.latest_year)
+            key = name_key(name.title)
+            if placement.kind == MOVIES:
+                present.add((key, None, name.year))
+            present.update(
+                (key, season, episode) for season, episode in placement.numbers
+            )
+        for path in archives:
+            pure = PurePosixPath(path)
+            extracted = False
+            wanted: set[tuple[str, int | None, int | None]]
+            for text in (pure.stem, pure.parent.name):
+                parse = parse_video_path(f"{text}.mkv")
+                if parse.season is not None and parse.episodes:
+                    title = name_key(clean_title(parse.series_hint or ""))
+                    wanted = {(title, parse.season, e) for e in parse.episodes}
+                else:
+                    movie = parse_movie_name(text, latest_year=self.latest_year)
+                    if movie.year is None:
+                        continue
+                    wanted = {(name_key(movie.title), None, movie.year)}
+                extracted = extracted or wanted <= present
+            self.left.append(
+                LeftAlone(
+                    path,
+                    "its video is already extracted"
+                    if extracted
+                    else "it's still packed, so extract it first",
+                )
+            )
+
     def run(self) -> OrganizePlan:
-        scan = scan_folder(self.source_root)
+        scan = scan_folder(self.source_root, self.keep)
         if self.layout.source_kind is None and any(
             len(video.pure.parts) > 1
             and season_folder_number(video.pure.parts[0]) is not None
@@ -1402,6 +1728,7 @@ class _Planner:
         self.left.extend(shows.left)
         placements.extend(shows.placements)
         placements.extend(self._place_extras(extras, placements))
+        self._report_archives(scan.packed, placements)
         moves, in_place = self._finish(placements, _Companions(scan))
         libraries = {
             kind: tuple(
@@ -1438,10 +1765,19 @@ def build_organize_plan(
     *,
     progress: Callable[[int, int, str], None] | None = None,
     today: date | None = None,
+    keep: Mapping[Path, str] | None = None,
 ) -> OrganizePlan:
-    """Plan every move needed to turn ``source_root`` into Jellyfin libraries."""
+    """Plan every move needed to turn ``source_root`` into Jellyfin libraries.
+
+    ``keep`` names files and folders that must stay put, each with the reason.
+    """
 
     latest_year = (today or date.today()).year + 1
     return _Planner(
-        source_root, destination_root, provider, progress, latest_year
+        source_root,
+        destination_root,
+        provider,
+        progress,
+        latest_year,
+        {_path_key(path): reason for path, reason in (keep or {}).items()},
     ).run()
