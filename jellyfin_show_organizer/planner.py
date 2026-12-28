@@ -1325,6 +1325,7 @@ def _preflight_records(plan: OrganizerPlan) -> tuple[PreflightRecord, ...]:
                 destination_relative_path=companion.destination,
                 source_fingerprint=companion.fingerprint,
                 duplicate=video.duplicate if video is not None else None,
+                source_video=companion.source_video,
             )
         )
     return tuple(records)

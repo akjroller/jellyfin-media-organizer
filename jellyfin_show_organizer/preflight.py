@@ -37,6 +37,7 @@ class PreflightRecord:
     destination_relative_path: str | None = None
     source_fingerprint: SourceFingerprint | None = None
     duplicate: DuplicateDecision | None = None
+    source_video: str | None = None
 
     def __post_init__(self) -> None:
         if not self.record_id:
@@ -426,7 +427,9 @@ def _duplicate_findings(
                 _finding("unresolved-duplicate-group-marked-matched", (record,))
             )
             continue
-        if decision.winner != record.source_relative_path:
+        # A duplicate decision names videos. Companions keep their own paths
+        # for file checks, but participate in their video's duplicate decision.
+        if decision.winner != (record.source_video or record.source_relative_path):
             findings.append(_finding("duplicate-loser-marked-matched", (record,)))
             continue
         matched_losers = [
