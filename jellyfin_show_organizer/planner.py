@@ -533,9 +533,15 @@ def _plan_resolved_group(
     return records
 
 
-def _cache_snapshots(
-    cache: TrackingTvmazeCatalogCache | TrackingTmdbCatalogCache,
+def lookup_snapshots(
+    cache: TrackingTvmazeCatalogCache,
+    tmdb_cache: TrackingTmdbCatalogCache | None = None,
 ) -> tuple[CacheSnapshot, ...]:
+    """Record every provider lookup made so far; call it once planning is done."""
+
+    records = list(cache.records.values())
+    if tmdb_cache is not None:
+        records.extend(tmdb_cache.records.values())
     return tuple(
         CacheSnapshot(
             provider=record.provider,
@@ -545,7 +551,7 @@ def _cache_snapshots(
             state=record.state.value,
         )
         for record in sorted(
-            cache.records.values(),
+            records,
             key=lambda item: (item.provider, item.kind.value, item.request_key),
         )
     )
@@ -607,7 +613,7 @@ def _build_plan(
     cache: TrackingTvmazeCatalogCache,
     provider: MetadataProvider,
     *,
-    extra_cache_snapshots: tuple[CacheSnapshot, ...] = (),
+    tmdb_cache: TrackingTmdbCatalogCache | None = None,
     progress: Callable[[str, int, int], None] | None = None,
     inventory: tuple[InventoryRecord, ...] | None = None,
 ) -> OrganizerPlan:
@@ -708,7 +714,7 @@ def _build_plan(
         tool_version=__version__,
         config_snapshot_id=config.snapshot_id,
         overrides_snapshot_id=overrides.snapshot_id,
-        cache_snapshots=(*_cache_snapshots(cache), *extra_cache_snapshots),
+        cache_snapshots=lookup_snapshots(cache, tmdb_cache),
     )
     return OrganizerPlan(
         schema_version=PLAN_SCHEMA_VERSION,
@@ -778,7 +784,6 @@ def execute_plan(
         )
     else:
         provider = tvmaze_provider
-    tmdb_snapshots = _cache_snapshots(tmdb_cache) if tmdb_cache is not None else ()
     inventory = scan_videos(source_root)
     skipped = skipped_inventory_records(inventory)
     plan = _build_plan(
@@ -787,7 +792,7 @@ def execute_plan(
         overrides,
         cache,
         provider,
-        extra_cache_snapshots=tmdb_snapshots,
+        tmdb_cache=tmdb_cache,
         inventory=inventory,
     )
     plan_hash = stable_plan_hash(plan)

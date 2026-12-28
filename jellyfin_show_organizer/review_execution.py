@@ -41,6 +41,7 @@ from .planner import (
     build_plan,
     external_state_path,
     http_json_getter,
+    lookup_snapshots,
     plan_episode,
 )
 from .preflight import authorize_destination_root, preflight_plan
@@ -823,6 +824,7 @@ def execute_plan(
         overrides,
         cache,
         provider,
+        tmdb_cache=tmdb_cache,
         progress=progress,
         inventory=inventory,
     )
@@ -836,6 +838,14 @@ def execute_plan(
         )
         plan = _apply_duplicate_group_contract(plan, review_catalog)
         plan = _rebuild_companions(source_root, plan, config)
+        # Reviewed decisions can need lookups of their own.
+        assert plan.provenance is not None
+        plan = replace(
+            plan,
+            provenance=replace(
+                plan.provenance, cache_snapshots=lookup_snapshots(cache, tmdb_cache)
+            ),
+        )
 
     plan_hash = stable_plan_hash(plan)
     preflight = preflight_plan(
