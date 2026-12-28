@@ -40,6 +40,24 @@ The commands below use `jmo`. If the virtual environment is not activated,
 replace it with `.\.venv\Scripts\jmo.exe` on PowerShell or
 `./.venv/bin/jmo` on Linux/macOS.
 
+## Find commands without shell completion
+
+JMO uses argparse and does not ship a Bash or PowerShell completion script.
+Start with the command list, then ask a subcommand for its options. These
+examples only display help. They require no library, configuration or account.
+
+```bash
+./.venv/bin/jmo --help
+./.venv/bin/jmo plan --help
+./.venv/bin/jmo review --help
+```
+
+```powershell
+.\.venv\Scripts\jmo.exe --help
+.\.venv\Scripts\jmo.exe plan --help
+.\.venv\Scripts\jmo.exe review --help
+```
+
 ## Five-minute disposable walkthrough
 
 Learn the workflow without pointing JMO at real media:
