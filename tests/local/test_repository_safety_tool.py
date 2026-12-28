@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -107,57 +108,47 @@ def test_repository_safety_allows_clean_reachable_commit_messages(
     assert "repository safety gate passed" in capsys.readouterr().out
 
 
-EXCEPTED_COMMIT = "455bf1bbea0bf11dabdcecd70a068f0d6e178a27"
-OTHER_COMMIT = "0" * 40
-
-
-def _log(*records: tuple[str, str]) -> bytes:
-    return b"".join(
-        commit.encode("ascii") + b"\x01" + message.encode("utf-8") + b"\0"
-        for commit, message in records
+def _git(root: Path, *arguments: str) -> str:
+    result = subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=Example",
+            "-c",
+            "user.email=example@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            *arguments,
+        ],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
     )
+    return result.stdout.strip()
 
 
-def _excepted_line() -> str:
-    return safety.KNOWN_COMMIT_MESSAGE_EXCEPTIONS[EXCEPTED_COMMIT]
+def test_only_messages_after_the_published_history_are_checked(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _git(tmp_path, "init", "--quiet")
+    _git(tmp_path, "commit", "--quiet", "--allow-empty", "-m", "Published")
+    published = _git(tmp_path, "rev-parse", "HEAD")
+    monkeypatch.setattr(safety, "ROOT", tmp_path)
+    monkeypatch.setattr(safety, "CHECKED_SINCE", published)
+    assert safety._reachable_commit_messages() == ()
+
+    _git(tmp_path, "commit", "--quiet", "--allow-empty", "-m", "Second", "-m", "Body")
+    _git(tmp_path, "commit", "--quiet", "--allow-empty", "-m", "Third")
+    assert safety._reachable_commit_messages() == ("Third", "Second\n\nBody")
 
 
-def test_known_exception_removes_only_its_line_from_only_its_commit() -> None:
-    message = f"Subject\n\nBody text\n\n{_excepted_line()}\n\nTrailer: kept\n"
+def test_every_message_is_checked_when_the_published_commit_is_absent(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _git(tmp_path, "init", "--quiet")
+    _git(tmp_path, "commit", "--quiet", "--allow-empty", "-m", "Only commit")
+    monkeypatch.setattr(safety, "ROOT", tmp_path)
+    monkeypatch.setattr(safety, "CHECKED_SINCE", "0" * 40)
 
-    (cleaned,) = safety._parse_commit_log(_log((EXCEPTED_COMMIT, message)))
-
-    assert safety._privacy_problem(cleaned) is None
-    assert "Body text" in cleaned
-    assert "Trailer: kept" in cleaned
-
-
-def test_same_line_in_any_other_commit_still_fails() -> None:
-    message = f"Subject\n\n{_excepted_line()}\n"
-
-    (kept,) = safety._parse_commit_log(_log((OTHER_COMMIT, message)))
-
-    assert safety._privacy_problem(kept) == "development-assistant attribution"
-
-
-def test_known_exception_does_not_hide_other_problems_in_that_commit() -> None:
-    attribution = "".join(("Chat", "GPT"))
-    private_path = "C:" + "\\" + "Users" + "\\" + "PrivateProfile" + "\\" + "state"
-
-    (with_other_attribution,) = safety._parse_commit_log(
-        _log((EXCEPTED_COMMIT, f"{_excepted_line()}\nWritten with {attribution}\n"))
-    )
-    (with_private_path,) = safety._parse_commit_log(
-        _log((EXCEPTED_COMMIT, f"{_excepted_line()}\nSaved in {private_path}\n"))
-    )
-
-    assert safety._privacy_problem(with_other_attribution) is not None
-    assert safety._privacy_problem(with_private_path) == (
-        "machine-specific user-profile path"
-    )
-
-
-def test_parse_commit_log_keeps_ordinary_messages_in_order() -> None:
-    raw = _log((OTHER_COMMIT, "First\n"), ("1" * 40, "Second\n")) + b"\n"
-
-    assert safety._parse_commit_log(raw) == ("First\n", "Second\n")
+    assert safety._reachable_commit_messages() == ("Only commit",)
