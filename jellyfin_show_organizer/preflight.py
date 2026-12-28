@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import unicodedata
 from collections import Counter, defaultdict
@@ -11,7 +12,7 @@ from pathlib import Path
 
 from .inventory import AuthorizedShowsRoot
 from .models import DuplicateDecision, SourceFingerprint
-from .paths import is_link
+from .paths import has_drive_prefix, is_link
 
 
 class PreflightStatus(StrEnum):
@@ -110,6 +111,7 @@ _WINDOWS_RESERVED = frozenset(
 )
 _PLAN_HASH = re.compile(r"^[0-9a-fA-F]{64}$")
 _WINDOWS_DRIVE = re.compile(r"^[A-Za-z]:")
+_ON_WINDOWS = os.name == "nt"
 
 
 def authorize_destination_root(path: Path) -> AuthorizedDestinationRoot:
@@ -217,6 +219,37 @@ def _relative_path_codes(
     return tuple(dict.fromkeys(codes))
 
 
+def _source_path_codes(value: str, *, windows: bool = _ON_WINDOWS) -> tuple[str, ...]:
+    """Check a path that names an existing file.
+
+    Unlike a destination, its name was not chosen by JMO.  It only has to
+    reach that file on this system, so the rules that keep new names portable
+    do not apply: macOS and Linux allow ``?`` or ``:``, and any system can
+    store accented letters in decomposed form.
+    """
+
+    codes = _relative_path_codes(
+        value,
+        prefix="source",
+        max_path_length=32_767,
+        max_component_length=255,
+    )
+    portable_only = {"source-component-not-nfc"}
+    if not windows:
+        portable_only |= {
+            "source-component-forbidden-character",
+            "source-component-trailing-dot-space",
+            "source-component-windows-reserved",
+        }
+        if not (
+            value.startswith("/")
+            or ".." in value.split("/")
+            or has_drive_prefix(value, windows=windows)
+        ):
+            portable_only.add("source-root-escape")
+    return tuple(code for code in codes if code not in portable_only)
+
+
 def _candidate_path(root: Path, relative_path: str) -> Path:
     return root.joinpath(*relative_path.split("/"))
 
@@ -256,12 +289,7 @@ def _validate_source_state(
     if fingerprint is None:
         return (_finding("matched-source-fingerprint-missing", (record,)),)
 
-    codes = _relative_path_codes(
-        record.source_relative_path,
-        prefix="source",
-        max_path_length=32_767,
-        max_component_length=255,
-    )
+    codes = _source_path_codes(record.source_relative_path)
     findings = [_finding(code, (record,)) for code in codes]
     if codes:
         return tuple(findings)

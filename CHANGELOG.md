@@ -27,6 +27,10 @@ All notable public changes will be documented in this file. The project follows 
   `README`, no longer crashes planning. Hidden files, `README`, and `LICENSE`
   are left in place as ignored companions. Any other file without an extension
   is reported as an unsupported adjacent file, like unknown extensions are.
+- Existing files and folders no longer block a plan because of how they are
+  named. On macOS and Linux, names with characters such as `?`, `:`, or `"`,
+  or that end in a dot (`S.W.A.T.`), are accepted, and accented letters may be
+  stored in either Unicode form. New names still work on every system.
 - Added `jmo prune-empty-dirs` to remove the source folders a completed apply
   left empty, as a separate step with `--check-only`, an exact confirmation
   token, and its own journal. Only completely empty folders that held moved
