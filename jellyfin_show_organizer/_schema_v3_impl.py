@@ -554,7 +554,9 @@ def _validate_record(value: object, index: int) -> None:
         _validate_evidence(record["evidence"], f"{field}.evidence")
 
 
-def _validate_companion(value: object, index: int) -> None:
+def _validate_companion(
+    value: object, index: int, *, allow_empty_extension: bool = True
+) -> None:
     field = f"companions[{index}]"
     companion = _require_mapping(value, field)
     required = {
@@ -570,12 +572,15 @@ def _validate_companion(value: object, index: int) -> None:
     }
     if set(companion) != required:
         raise ManifestValidationError(f"{field} has unexpected fields")
-    for key in ("relative_path", "extension", "status", "reason"):
+    for key in ("relative_path", "status", "reason"):
         _require_string(companion[key], f"{field}.{key}")
     for key in ("source_video", "operation_group_id", "destination", "kind"):
         _require_string(companion[key], f"{field}.{key}", allow_none=True)
-    if not cast(str, companion["extension"]).startswith("."):
-        raise ManifestValidationError(f"{field}.extension must start with '.'")
+    extension = companion["extension"]
+    if extension != "" or not allow_empty_extension:
+        _require_string(extension, f"{field}.extension")
+        if not cast(str, extension).startswith("."):
+            raise ManifestValidationError(f"{field}.extension must start with '.'")
     if companion["fingerprint"] is not None:
         _validate_fingerprint(companion["fingerprint"], f"{field}.fingerprint")
     allowed = {"associated", "duplicate", "ignored", "unresolved"}

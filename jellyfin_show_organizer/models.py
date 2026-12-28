@@ -498,8 +498,9 @@ class CompanionPlanRecord:
     def __post_init__(self) -> None:
         if not self.relative_path:
             raise ValueError("companion relative_path cannot be empty")
-        if not self.extension.startswith("."):
-            raise ValueError("companion extension must start with '.'")
+        # Files such as README or .DS_Store have no extension at all.
+        if self.extension and not self.extension.startswith("."):
+            raise ValueError("companion extension must be empty or start with '.'")
         if not self.reason:
             raise ValueError("companion reason cannot be empty")
         if self.status is CompanionStatus.ASSOCIATED:
