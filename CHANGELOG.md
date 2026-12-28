@@ -16,6 +16,13 @@ All notable public changes will be documented in this file. The project follows 
   reason, on a name collision, in a folder whose episodes do not resolve to
   exactly one moving show, or when the organized show folder already has the
   file; existing organized artwork is never replaced.
+- Text files and the files Windows creates by itself (`Thumbs.db`,
+  `ehthumbs.db`, `desktop.ini`) no longer block a plan. They stay in place as
+  ignored companions.
+- Videos in folders skipped because of their name (`Artwork`, `Metadata`,
+  `Movies`, `Quarantine`, `Subtitles`) are now listed in `skipped.csv` and
+  counted by `jmo plan` and `jmo inspect`, so a show with such a name no longer
+  disappears without a word.
 - A file without an extension next to a video, such as `.DS_Store` or
   `README`, no longer crashes planning. Hidden files, `README`, and `LICENSE`
   are left in place as ignored companions. Any other file without an extension

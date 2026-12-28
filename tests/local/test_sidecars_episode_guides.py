@@ -69,7 +69,7 @@ def test_recognized_episode_guide_documents_are_ignored(
         "season-overview.txt",
     ),
 )
-def test_arbitrary_or_near_miss_text_documents_remain_unresolved(
+def test_other_text_documents_are_left_in_place_too(
     tmp_path: Path,
     filename: str,
 ) -> None:
@@ -82,9 +82,8 @@ def test_arbitrary_or_near_miss_text_documents_remain_unresolved(
         _video_sources(shows),
     )
 
-    assert result.ignored == ()
-    assert len(result.unresolved) == 1
-    assert result.unresolved[0].reason == "unsupported-adjacent-file"
+    assert result.unresolved == ()
+    assert [file.reason for file in result.ignored] == ["text-document"]
 
 
 def test_episode_guide_rule_does_not_change_subtitle_association(

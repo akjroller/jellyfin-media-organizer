@@ -135,7 +135,7 @@ def test_show_files_metadata_artwork_and_unknown_files_have_explicit_policy(
     _touch(shows / "Example Series" / "tvshow.nfo")
     _touch(shows / "Example Series" / "poster.jpg")
     _touch(shows / "Example Series" / "fanart.PNG")
-    _touch(shows / "Example Series" / "release-notes.txt")
+    _touch(shows / "Example Series" / "release-notes.dat")
     _touch(shows / "Example Series" / "screenshot.jpg")
 
     result = discover_sidecars(
@@ -160,7 +160,7 @@ def test_show_files_metadata_artwork_and_unknown_files_have_explicit_policy(
         ),
     }
     assert [(file.relative_path, file.reason) for file in result.unresolved] == [
-        ("Example Series/release-notes.txt", "unsupported-adjacent-file")
+        ("Example Series/release-notes.dat", "unsupported-adjacent-file")
     ]
 
 

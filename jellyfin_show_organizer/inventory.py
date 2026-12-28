@@ -50,6 +50,8 @@ UNSUPPORTED_VIDEO_EXTENSIONS = frozenset(
 # Blu-ray and DVD folder structures hold stream pieces, not episodes.  Any
 # video file below one of these folders is reported as skipped.
 DISC_STRUCTURE_DIRECTORY_NAMES = frozenset({"bdmv", "video_ts", "hvdvd_ts"})
+# Folders that hold something other than episodes.  Videos below them are left
+# alone and reported as skipped, since a show could have one of these names.
 IGNORED_DIRECTORY_NAMES = frozenset(
     {
         "artwork",
@@ -66,6 +68,7 @@ class InventoryStatus(StrEnum):
     INCLUDED = "included"
     EXCLUDED_SAMPLE = "excluded-sample"
     UNSUPPORTED_VIDEO = "unsupported-video"
+    IGNORED_FOLDER = "ignored-folder"
     BLOCKED_LINK = "blocked-link"
     UNREADABLE = "unreadable"
 
@@ -145,7 +148,11 @@ def _blocked_link_record(root: Path, path: Path) -> InventoryRecord:
 
 
 SKIPPED_INVENTORY_STATUSES = frozenset(
-    {InventoryStatus.EXCLUDED_SAMPLE, InventoryStatus.UNSUPPORTED_VIDEO}
+    {
+        InventoryStatus.EXCLUDED_SAMPLE,
+        InventoryStatus.UNSUPPORTED_VIDEO,
+        InventoryStatus.IGNORED_FOLDER,
+    }
 )
 
 
@@ -157,6 +164,45 @@ def skipped_inventory_records(
     return tuple(
         record for record in inventory if record.status in SKIPPED_INVENTORY_STATUSES
     )
+
+
+def _ignored_folder_records(root: Path, folder: Path) -> list[InventoryRecord]:
+    """List the videos below a folder that is skipped because of its name.
+
+    Nothing in it is planned, so links are not followed and anything unreadable
+    is left out instead of stopping the scan.
+    """
+
+    records: list[InventoryRecord] = []
+    pending = [folder]
+    while pending:
+        try:
+            with os.scandir(pending.pop()) as iterator:
+                entries = list(iterator)
+        except OSError:
+            continue
+        for entry in entries:
+            path = Path(entry.path)
+            extension = path.suffix.casefold()
+            try:
+                if is_link(path, entry_is_symlink=entry.is_symlink()):
+                    continue
+                if entry.is_dir(follow_symlinks=False):
+                    pending.append(path)
+                    continue
+            except OSError:
+                continue
+            if extension in VIDEO_EXTENSIONS | UNSUPPORTED_VIDEO_EXTENSIONS:
+                records.append(
+                    InventoryRecord(
+                        relative_path=path.relative_to(root).as_posix(),
+                        extension=extension,
+                        status=InventoryStatus.IGNORED_FOLDER,
+                        fingerprint=None,
+                        reason=f"ignored-folder-name:{folder.name}",
+                    )
+                )
+    return records
 
 
 def scan_videos(root: AuthorizedShowsRoot) -> tuple[InventoryRecord, ...]:
@@ -204,7 +250,9 @@ def scan_videos(root: AuthorizedShowsRoot) -> tuple[InventoryRecord, ...]:
                 raise InventoryScanError(f"cannot inspect entry: {path}") from exc
 
             if is_directory:
-                if entry.name.casefold() not in IGNORED_DIRECTORY_NAMES:
+                if entry.name.casefold() in IGNORED_DIRECTORY_NAMES:
+                    records.extend(_ignored_folder_records(root.path, path))
+                else:
                     walk(path)
                 continue
 
