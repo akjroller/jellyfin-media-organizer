@@ -4,6 +4,23 @@
 
 **Review never moves, renames, copies, overwrites, deletes, or quarantines media.** A quarantine-candidate answer records review state only. After review, the separate `jmo quarantine-plan` and `jmo quarantine` commands can move explicitly approved duplicate losers to a reversible same-filesystem quarantine; `jmo quarantine-restore` can restore them. Those commands have their own exact approvals, journals, and check-only gates.
 
+## Reading a plan with leftovers
+
+Suppose a fictional audit of `Mint Lake` contains the rows below. These
+illustrate decisions, not a file format. Review moves nothing. Even after a
+successful apply, the source can contain files.
+
+| Source | Evidence | Why it stays in place |
+| --- | --- | --- |
+| `Pilot.mkv` | Held for review | No episode assignment was approved. |
+| `S01E02-alt.mkv` | Duplicate loser | A destination in the audit does not select a winner. |
+| `notes.nfo` | Ignored companion | It is outside the selected video's associated group. |
+| `Behind the scenes.mkv` | Possible extra, still held | A suggestive name alone does not grant extra status. A confirmed `extra` can move. |
+| `Episode 17.mkv` | Unresolved catalog match | The catalog does not identify a unique target. |
+
+Check [movement eligibility](apply-safety-contract.md#movement-eligibility)
+before interpreting a nonempty source as an apply failure.
+
 ## Plan schema requirement
 
 Review requires a freshly generated **plan schema v3** manifest. Plan schema v2 remains a valid historical/read-only manifest format, but it does not contain the structured duplicate `collision_class` required for safe review.

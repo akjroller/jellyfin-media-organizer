@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from datetime import date
 from pathlib import PurePosixPath
 
@@ -36,13 +37,17 @@ _SXE = re.compile(
     rf"(?:[._]*-[._]*{_TIGHT_BARE_EPISODE})|"
     rf"(?:[ ._-]*-[ ._-]*{_SPACED_BARE_EPISODE}))*)"
 )
-_X_NOTATION = re.compile(r"(?i)(?<!\d)(?P<season>\d{1,2})x(?P<episode>\d{1,3})(?!\d)")
 _X_NOTATION_CHAIN = re.compile(
     r"(?i)(?<!\d)(?P<season>\d{1,2})x(?P<episode>\d{1,3})(?!\d)"
     r"(?P<tail>(?:(?:\s*(?:&|and|,)\s*(?P=season)x\d{1,3}(?!\d))|"
     rf"(?:[&,]{_TIGHT_BARE_EPISODE})|"
-    rf"(?:\s*(?:&|and|,)\s*{_SPACED_BARE_EPISODE}))*)"
+    rf"(?:\s*(?:&|and|,)\s*{_SPACED_BARE_EPISODE})|"
+    r"(?:\s*-\s*(?P=season)x\d{1,3}(?!\d))|"
+    rf"(?:-{_TIGHT_BARE_EPISODE})|"
+    rf"(?:\s+-\s+{_SPACED_BARE_EPISODE}))*)"
 )
+# ``S01E05 - 10``: a range, or an episode whose title is a number.
+_SPACED_BARE_RANGE = re.compile(r"[ ._]*-[ ._]*(?P<last>\d{1,3})")
 _EPISODE_WORD = re.compile(
     r"(?i)(?<![A-Za-z0-9])episode[ ._-]*(?P<episode>\d{1,3})"
     r"(?P<segment>[A-Za-z])?"
@@ -89,10 +94,14 @@ _RELEASE_TAIL = re.compile(
     r"flac|opus|10bit|hi10)(?=$|[ ._\-\])])"
 )
 _SEASON_NOISE = re.compile(
-    rf"(?i)(?:^|[ ._\-\[(])(?:s(?:eason)?[ ._-]*{_SEASON_NUMBER})" r"(?=$|[ ._\-\])])"
+    rf"(?i)(?:^|[ ._\-\[(])(?:s(?:eason)?[ ._-]*(?P<season>{_SEASON_NUMBER}))"
+    r"(?=$|[ ._\-\])])"
+)
+_SEASON_RANGE_TAIL = re.compile(
+    r"(?i)^[ ._]*(?:[-&+,~]|to|and)[ ._]*(?:s|season)?[ ._]*\d"
 )
 _GENERIC_SEASON_DIR = re.compile(
-    rf"(?i)^(?:season[ ._-]*{_SEASON_NUMBER}|s{_SEASON_NUMBER})$"
+    rf"(?i)^(?:season[ ._-]*|s)(?P<season>{_SEASON_NUMBER})$"
 )
 _SEASON_COLLECTION = re.compile(
     rf"(?i)^(?P<series>.+?)[ ._-]+(?:s|season[ ._-]*)(?P<season>{_SEASON_NUMBER})"
@@ -195,7 +204,9 @@ def _series_and_year(value: str) -> tuple[str | None, int | None]:
 
 
 def _episode_list(first: int, tail: str) -> tuple[int, ...]:
-    range_match = re.fullmatch(r"(?i)[ ._-]*-[ ._-]*E?(?P<last>\d{1,3})", tail)
+    range_match = re.fullmatch(
+        r"(?i)[ ._-]*-[ ._-]*(?:E|\d{1,2}x)?(?P<last>\d{1,3})", tail
+    )
     if range_match is not None:
         last = int(range_match.group("last"))
         if first > 0 and first <= last and last - first <= 50:
@@ -222,22 +233,40 @@ def _episode_list(first: int, tail: str) -> tuple[int, ...]:
     return tuple(episodes)
 
 
+def _matched_episodes(match: re.Match[str]) -> tuple[tuple[int, ...], int]:
+    """Return a coordinate's episodes and where its numbering ends.
+
+    A spaced, unpadded number (``S01E05 - 10``) is as likely to be the episode
+    title as the end of a range.  It counts as a range only when it names the
+    very next episode; otherwise it is left for the title.
+    """
+
+    first = int(match.group("episode"))
+    tail = match.group("tail")
+    spaced = _SPACED_BARE_RANGE.fullmatch(tail)
+    if spaced is not None and tail != f"-{spaced.group('last')}":
+        last = spaced.group("last")
+        if not last.startswith("0") and int(last) != first + 1:
+            return (first,), match.start("tail")
+    return _episode_list(first, tail), match.end()
+
+
 def _dual_absolute_after_sxe(
     stem: str,
-    match: re.Match[str],
+    end: int,
 ) -> tuple[int | None, int]:
-    remainder = stem[match.end() :]
+    remainder = stem[end:]
     candidate = _DUAL_ABSOLUTE_AFTER_SXE.match(remainder)
     if candidate is None:
-        return None, match.end()
+        return None, end
 
     trailing = remainder[candidate.end() :]
     if _DUAL_ABSOLUTE_AFTER_SXE.match(trailing) is not None:
-        return None, match.end()
+        return None, end
 
     value = candidate.group("paren") or candidate.group("bracket")
     assert value is not None
-    return int(value), match.end() + candidate.end()
+    return int(value), end + candidate.end()
 
 
 def _title_hint(stem: str, start: int) -> str | None:
@@ -411,6 +440,78 @@ def _season_context_from_path(
     return next(iter(unique.values()))
 
 
+def _filename_season(source: str) -> int | None:
+    """Return the season named before the episode number (``Show S2 - 05``)."""
+
+    normalized = _normalize_text(source)
+    match = _SEASON_NOISE.search(normalized)
+    if match is None or match.start() == 0:
+        return None
+    if _SEASON_RANGE_TAIL.match(normalized[match.end() :]) is not None:
+        return None
+    return int(match.group("season"))
+
+
+def _folder_season(path: PurePosixPath, series: str | None) -> int | None:
+    """Return the one season named by the folders above a file.
+
+    ``Season 2`` and ``S02`` folders count, and so does ``Show Season 2`` when
+    the text before the season is this file's show.  Folders that disagree, or
+    that hold a range of seasons, name no single season.
+    """
+
+    seasons: set[int] = set()
+    show = _normalize_text(series).casefold() if series is not None else None
+    for component in path.parts[:-1]:
+        match = _GENERIC_SEASON_DIR.fullmatch(_normalize_text(component))
+        if match is None:
+            match = _SEASON_TOKEN_ANYWHERE.search(component)
+            if match is None:
+                continue
+            folder_series, _year = _series_and_year(component[: match.start()])
+            if (
+                show is None
+                or folder_series is None
+                or _normalize_text(folder_series).casefold() != show
+                or _SEASON_RANGE_TAIL.match(component[match.end() :]) is not None
+            ):
+                continue
+        seasons.add(int(match.group("season")))
+    return next(iter(seasons)) if len(seasons) == 1 else None
+
+
+def _with_season_evidence(
+    result: ParseResult, path: PurePosixPath, source: str
+) -> ParseResult:
+    """Attach the season a bare episode number belongs to, when one is named.
+
+    A season in the filename makes the number a season episode.  A season
+    folder may also hold absolute numbers, so the number is then kept as both
+    kinds of evidence and the provider catalog decides between them.
+    """
+
+    numbers = result.absolute_episodes
+    if result.absolute_episode is not None:
+        numbers = (result.absolute_episode,)
+    if not numbers or min(numbers) <= 0:
+        return result
+
+    season = _filename_season(source)
+    if season is None:
+        season = _folder_season(path, result.series_hint)
+        if season is None:
+            return result
+        if season > 0 and result.segment_hint is None:
+            return replace(result, season=season, episodes=numbers)
+    return replace(
+        result,
+        season=season,
+        episodes=numbers,
+        absolute_episode=None,
+        absolute_episodes=(),
+    )
+
+
 def _parent_confirmed_prefixed_series(
     stem: str,
     path: PurePosixPath,
@@ -425,10 +526,8 @@ def _parent_confirmed_prefixed_series(
     if parent_match is None:
         return None
 
-    file_episodes = _episode_list(int(match.group("episode")), match.group("tail"))
-    parent_episodes = _episode_list(
-        int(parent_match.group("episode")), parent_match.group("tail")
-    )
+    file_episodes, _file_end = _matched_episodes(match)
+    parent_episodes, _parent_end = _matched_episodes(parent_match)
     if (
         int(match.group("season")) != int(parent_match.group("season"))
         or file_episodes != parent_episodes
@@ -571,16 +670,14 @@ def _ancestor_episode_context(path: PurePosixPath) -> ParseResult | None:
                     series_hint=series,
                     series_aliases=_series_aliases_for_stem(series, source, component),
                     season=int(match.group("season")),
-                    episodes=_episode_list(
-                        int(match.group("episode")), match.group("tail")
-                    ),
+                    episodes=_matched_episodes(match)[0],
                     segment_hint=(match.group("segment") or None),
                     year=year,
                 )
             )
             continue
 
-        match = _X_NOTATION.search(component)
+        match = _X_NOTATION_CHAIN.search(component)
         if match is not None:
             source = component[: match.start()]
             series, year = _series_and_year(source)
@@ -589,7 +686,7 @@ def _ancestor_episode_context(path: PurePosixPath) -> ParseResult | None:
                     series_hint=series,
                     series_aliases=_series_aliases_for_stem(series, source, component),
                     season=int(match.group("season")),
-                    episodes=(int(match.group("episode")),),
+                    episodes=_matched_episodes(match)[0],
                     year=year,
                 )
             )
@@ -636,12 +733,13 @@ def parse_video_path(relative_path: str) -> ParseResult:
         parent_confirmed = _parent_confirmed_prefixed_series(stem, path, match)
         if parent_confirmed is not None:
             series, year = parent_confirmed
-        absolute_episode, title_start = _dual_absolute_after_sxe(stem, match)
+        episodes, episodes_end = _matched_episodes(match)
+        absolute_episode, title_start = _dual_absolute_after_sxe(stem, episodes_end)
         return ParseResult(
             series_hint=series,
             series_aliases=_series_aliases_for_stem(series, source, stem),
             season=int(match.group("season")),
-            episodes=_episode_list(int(match.group("episode")), match.group("tail")),
+            episodes=episodes,
             absolute_episode=absolute_episode,
             segment_hint=(match.group("segment") or None),
             year=year,
@@ -653,14 +751,15 @@ def parse_video_path(relative_path: str) -> ParseResult:
     if match is not None:
         source = stem[: match.start()]
         series, year = _series_for_match(stem, path, match)
+        episodes, episodes_end = _matched_episodes(match)
         return ParseResult(
             series_hint=series,
             series_aliases=_series_aliases_for_stem(series, source, stem),
             season=int(match.group("season")),
-            episodes=_episode_list(int(match.group("episode")), match.group("tail")),
+            episodes=episodes,
             year=year,
             embedded_tvmaze_id=embedded_id,
-            title_hint=_title_hint(stem, match.end()),
+            title_hint=_title_hint(stem, episodes_end),
         )
 
     match = _LEGACY_BRACKETED.search(stem)
@@ -711,7 +810,7 @@ def parse_video_path(relative_path: str) -> ParseResult:
     if match is not None:
         source = stem[: match.start()]
         series, year = _series_for_match(stem, path, match)
-        return ParseResult(
+        result = ParseResult(
             series_hint=series,
             series_aliases=_series_aliases_for_stem(series, source, stem),
             absolute_episode=(
@@ -729,6 +828,7 @@ def parse_video_path(relative_path: str) -> ParseResult:
             embedded_tvmaze_id=embedded_id,
             title_hint=_title_hint(stem, match.end()),
         )
+        return _with_season_evidence(result, path, source)
 
     match = _EPISODE_TOKEN.search(stem)
     if match is not None:
@@ -779,7 +879,7 @@ def parse_video_path(relative_path: str) -> ParseResult:
     if match is not None:
         source = match.group("series")
         series, year = _series_and_year(source)
-        return ParseResult(
+        result = ParseResult(
             series_hint=series,
             series_aliases=_series_aliases_for_stem(series, source, stem),
             absolute_episode=int(match.group("episode")),
@@ -787,6 +887,7 @@ def parse_video_path(relative_path: str) -> ParseResult:
             embedded_tvmaze_id=embedded_id,
             title_hint=_title_hint(cleaned_stem, match.end()),
         )
+        return _with_season_evidence(result, path, source)
 
     match = _ABSOLUTE.search(cleaned_stem)
     if match is not None:
@@ -804,7 +905,7 @@ def parse_video_path(relative_path: str) -> ParseResult:
                 embedded_tvmaze_id=embedded_id,
                 title_hint=_title_hint(cleaned_stem, match.end()),
             )
-        return ParseResult(
+        result = ParseResult(
             series_hint=series,
             series_aliases=_series_aliases_for_stem(series, source, stem),
             absolute_episode=episode,
@@ -812,6 +913,7 @@ def parse_video_path(relative_path: str) -> ParseResult:
             embedded_tvmaze_id=embedded_id,
             title_hint=_title_hint(cleaned_stem, match.end()),
         )
+        return _with_season_evidence(result, path, source)
 
     match = _BARE_ABSOLUTE.search(cleaned_stem)
     if match is not None and _bare_absolute_is_unambiguous(path, cleaned_stem, match):
@@ -829,7 +931,7 @@ def parse_video_path(relative_path: str) -> ParseResult:
                 embedded_tvmaze_id=embedded_id,
                 title_hint=_title_hint(cleaned_stem, match.end()),
             )
-        return ParseResult(
+        result = ParseResult(
             series_hint=series,
             series_aliases=_series_aliases_for_stem(series, source, stem),
             absolute_episode=episode,
@@ -837,6 +939,7 @@ def parse_video_path(relative_path: str) -> ParseResult:
             embedded_tvmaze_id=embedded_id,
             title_hint=_title_hint(cleaned_stem, match.end()),
         )
+        return _with_season_evidence(result, path, source)
 
     context = _ancestor_episode_context(path)
     if context is not None:

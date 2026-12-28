@@ -382,3 +382,95 @@ def test_quarantine_probes_the_quarantine_root_before_any_move(
     assert probed == [quarantine.resolve(), quarantine.resolve()]
     assert not (tmp_path / "quarantine.jsonl").exists()
     assert list(quarantine.iterdir()) == []
+
+
+def _member_path(root: Path, relative: str) -> Path:
+    return root.joinpath(*relative.split("/"))
+
+
+def test_quarantine_and_restore_skip_a_loser_that_was_already_gone(
+    tmp_path: Path,
+) -> None:
+    source, organized, quarantine, prepared = _fixture(tmp_path)
+    _organize_winners(source, organized, prepared)
+    gone = "Show/release-loser-a.en.srt"
+    _member_path(source, gone).unlink()
+    others = [
+        member.source_relative_path
+        for group in prepared.plan.groups
+        for member in group.members
+        if member.source_relative_path != gone
+    ]
+    journal = tmp_path / "quarantine.jsonl"
+
+    result = execute_quarantine(
+        prepared, source, organized, quarantine, journal_path=journal
+    )
+    assert (result.groups_completed, result.members_moved) == (3, 3)
+    again = execute_quarantine(
+        prepared, source, organized, quarantine, journal_path=journal, resume=True
+    )
+    assert again.groups_completed == 3
+
+    restore = prepare_quarantine_restore(prepared, journal)
+    execute_quarantine_restore(
+        restore,
+        source,
+        organized,
+        quarantine,
+        restore_journal_path=None,
+        check_only=True,
+    )
+    restore_journal = tmp_path / "restore.jsonl"
+    restored = execute_quarantine_restore(
+        restore,
+        source,
+        organized,
+        quarantine,
+        restore_journal_path=restore_journal,
+    )
+    assert (restored.groups_completed, restored.members_restored) == (3, 3)
+    assert all(_member_path(source, relative).is_file() for relative in others)
+    assert not _member_path(source, gone).exists()
+    replay = execute_quarantine_restore(
+        restore,
+        source,
+        organized,
+        quarantine,
+        restore_journal_path=restore_journal,
+        resume=True,
+    )
+    assert replay.members_restored == 0
+
+
+def test_a_run_stuck_on_a_missing_loser_can_be_resumed(tmp_path: Path) -> None:
+    source, organized, quarantine, prepared = _fixture(tmp_path)
+    _organize_winners(source, organized, prepared)
+    _member_path(source, "Show/release-loser-a.en.srt").unlink()
+    journal = tmp_path / "quarantine.jsonl"
+    execute_quarantine(prepared, source, organized, quarantine, journal_path=journal)
+    # Earlier versions stopped here, with every group done but the run unfinished.
+    records = journal.read_bytes().splitlines(keepends=True)
+    journal.write_bytes(b"".join(records[:-1]))
+
+    resumed = execute_quarantine(
+        prepared, source, organized, quarantine, journal_path=journal, resume=True
+    )
+
+    assert resumed.groups_completed == 3
+    assert prepare_quarantine_restore(prepared, journal).absent_members
+
+
+def test_a_quarantined_loser_that_vanishes_midway_still_fails(tmp_path: Path) -> None:
+    source, organized, quarantine, prepared = _fixture(tmp_path)
+    _organize_winners(source, organized, prepared)
+    journal = tmp_path / "quarantine.jsonl"
+    execute_quarantine(prepared, source, organized, quarantine, journal_path=journal)
+    records = journal.read_bytes().splitlines(keepends=True)
+    journal.write_bytes(b"".join(records[:-1]))
+    _member_path(quarantine, "Show/release-loser-b.mkv").unlink()
+
+    with pytest.raises(QuarantineExecutionError, match="no longer matches"):
+        execute_quarantine(
+            prepared, source, organized, quarantine, journal_path=journal, resume=True
+        )

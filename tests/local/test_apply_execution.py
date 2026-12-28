@@ -612,3 +612,73 @@ def test_resume_keeps_member_whose_rollback_never_moved_it(
         and entry["result"] == "recovered-after-interruption"
         for entry in replayed
     )
+
+
+@pytest.mark.parametrize("cut_event", ["member-started", "member-completed"])
+def test_resume_continues_after_a_crash_cut_off_the_last_record(
+    tmp_path: Path, cut_event: str
+) -> None:
+    source_root, destination_root = _roots(tmp_path)
+    prepared, (member,) = _prepared(source_root, companion=False)
+    journal_path = tmp_path / "apply.jsonl"
+    execute_apply(prepared, source_root, destination_root, journal_path=journal_path)
+    source = source_root.joinpath(*member.source_relative_path.split("/"))
+    destination = destination_root.joinpath(
+        *member.destination_relative_path.split("/")
+    )
+    records = journal_path.read_bytes().splitlines(keepends=True)
+    cut = next(
+        index
+        for index, record in enumerate(records)
+        if json.loads(record)["event"] == cut_event
+    )
+    # Cutting 10 bytes in leaves a fragment that is not valid JSON.
+    journal_path.write_bytes(b"".join(records[:cut]) + records[cut][:10])
+    if cut_event == "member-started":
+        os.rename(destination, source)
+
+    result = execute_apply(
+        prepared,
+        source_root,
+        destination_root,
+        journal_path=journal_path,
+        resume=True,
+    )
+
+    assert result.groups_completed == 1
+    assert not source.exists()
+    assert destination.read_bytes() == b"synthetic-video"
+    entries = [json.loads(line) for line in journal_path.read_bytes().splitlines()]
+    assert [entry["sequence"] for entry in entries] == list(range(1, len(entries) + 1))
+    assert entries[-1]["event"] == "run-completed"
+
+
+def test_damage_before_the_last_record_still_stops_resume(tmp_path: Path) -> None:
+    source_root, destination_root = _roots(tmp_path)
+    prepared, _members = _prepared(source_root)
+    path = tmp_path / "apply.jsonl"
+    execute_apply(prepared, source_root, destination_root, journal_path=path)
+    records = path.read_bytes().splitlines(keepends=True)
+    path.write_bytes(records[0] + records[1][:10] + b"\n" + b"".join(records[2:]))
+
+    with pytest.raises(ApplyExecutionError, match="invalid JSON"):
+        apply_execution._Journal(path, prepared, resume=True)
+
+
+def test_a_failed_append_never_runs_into_the_next_record(tmp_path: Path) -> None:
+    source_root, _destination_root = _roots(tmp_path)
+    prepared, _members = _prepared(source_root)
+    path = tmp_path / "apply.jsonl"
+    journal = apply_execution._Journal(path, prepared, resume=False)
+    journal.append("run-started", result="started")
+    with path.open("ab") as handle:
+        handle.write(b'{"event":"group-st')
+
+    journal.append("group-started", group_id="op-example", result="started")
+
+    reread = apply_execution._Journal(path, prepared, resume=True)
+    assert reread.entries == journal.entries
+
+    path.write_bytes(b"")
+    with pytest.raises(ApplyExecutionError, match="durably append"):
+        journal.append("run-completed", result="completed")
