@@ -109,6 +109,8 @@ Subtitle association is conservative. Supported subtitle extensions are `.srt`, 
 
 Jellyfin episode files move with their video when they match its filename exactly: `<video filename>.nfo` and `<video filename>-thumb.<jpg|jpeg|png|webp|gif|bmp|tif|tiff>`. They are renamed to the new episode filename. Series-level files directly in a top-level show folder (`tvshow.nfo`, and `poster`, `folder`, `cover`, `show`, `fanart`, `backdrop`, `background`, `art`, `banner`, `logo`, `clearlogo`, `landscape`, or `thumb` images) move into the organized show folder together with one episode of that show, and roll back with it. They stay in place, as ignored companions with a reason, when the folder's episodes do not resolve to exactly one moving show (`show-folder-has-no-moving-episode`, `show-folder-has-several-shows`), when two source folders bring the same file to one show (`show-file-collision`), or when the organized show folder already has that file (`destination-show-file-exists`); existing organized artwork is never replaced. Season files (`season.nfo`, artwork inside season folders), a plain `<video filename>.jpg`, and episode files shared by two videos with the same filename (for example an `.mkv` and an `.m4v`) stay in place as ignored companions.
 
+Hidden files without an extension (such as `.DS_Store`) and files named `README` or `LICENSE` stay in place as ignored companions and do not block a plan.
+
 Ambiguous sidecars remain unresolved. Unsupported adjacent files remain untouched rather than being silently deleted. Do not rename or delete the source files merely to force the current planner to accept them.
 
 ## Apply check fails

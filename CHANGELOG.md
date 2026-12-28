@@ -15,6 +15,10 @@ All notable public changes will be documented in this file. The project follows 
   reason, on a name collision, in a folder whose episodes do not resolve to
   exactly one moving show, or when the organized show folder already has the
   file; existing organized artwork is never replaced.
+- A file without an extension next to a video, such as `.DS_Store` or
+  `README`, no longer crashes planning. Hidden files, `README`, and `LICENSE`
+  are left in place as ignored companions. Any other file without an extension
+  is reported as an unsupported adjacent file, like unknown extensions are.
 - Added `jmo prune-empty-dirs` to remove the source folders a completed apply
   left empty, as a separate step with `--check-only`, an exact confirmation
   token, and its own journal. Only completely empty folders that held moved

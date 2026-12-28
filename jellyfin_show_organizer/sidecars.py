@@ -66,6 +66,9 @@ _EPISODE_GUIDE_DOCUMENT = re.compile(
     r"(?:^|[ ._-])(?:episode|season)[ ._-]+guides?(?=$|[ ._-])",
     re.IGNORECASE,
 )
+# Extensionless names that are never media; hidden files such as .DS_Store are
+# recognized by their leading dot.
+_DOCUMENT_NAMES = frozenset({"license", "readme"})
 _LANGUAGE_TAG = re.compile(r"^[a-z]{2,3}(?:-[a-z]{2,4})?$", re.IGNORECASE)
 _SUBTITLE_FLAGS = frozenset({"default", "forced", "sdh", "cc"})
 
@@ -294,6 +297,10 @@ def _top_level_show_files(
 
 
 def _ignored_adjacent_reason(path: Path, extension: str) -> str | None:
+    if not extension and (
+        path.name.startswith(".") or path.name.casefold() in _DOCUMENT_NAMES
+    ):
+        return "known-non-media-file"
     if extension in IGNORED_ADJACENT_EXTENSIONS:
         return "explicitly-ignored-adjacent-file"
     if extension in UNSUPPORTED_VIDEO_EXTENSIONS:
