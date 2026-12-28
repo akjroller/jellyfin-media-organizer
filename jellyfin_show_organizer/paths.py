@@ -6,7 +6,24 @@ agree on what counts as a link, so they share one fail-closed definition.
 
 from __future__ import annotations
 
+import os
+import re
 from pathlib import Path
+
+_ON_WINDOWS = os.name == "nt"
+_DRIVE_PREFIX = re.compile(r"^[A-Za-z]:")
+
+
+def has_drive_prefix(value: str, *, windows: bool = _ON_WINDOWS) -> bool:
+    """Whether a relative path is really a Windows drive path.
+
+    Other systems allow a colon in names.  There, a letter, colon and space
+    (``M: Season 1``) is an ordinary title, not a drive.
+    """
+
+    if _DRIVE_PREFIX.match(value) is None:
+        return False
+    return windows or value[2:3] != " "
 
 
 def is_junction(path: Path) -> bool:

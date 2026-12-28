@@ -4,6 +4,13 @@ All notable public changes will be documented in this file. The project follows 
 
 ## Unreleased
 
+- Added `jmo organize <folder>`, which sorts a folder of movies, shows, or both
+  into Jellyfin's layout in one step: it shows the moves, asks once, and moves
+  files with the same journaled, no-overwrite engine as `jmo apply`. Unclear
+  files stay in place with a reason and never block the rest. `jmo undo` puts
+  everything back. See `docs/organize.md`.
+- Running `jmo` with no arguments now asks for a folder and organizes it. The
+  guided setup for the reviewed workflow is still available as `jmo wizard`.
 - Added `jmo jellyfin-refresh`, which asks your Jellyfin server to rescan its
   libraries with one `POST /Library/Refresh` request. The server comes from
   `--server` or `JMO_JELLYFIN_URL`; the API key only from
@@ -27,6 +34,10 @@ All notable public changes will be documented in this file. The project follows 
   `README`, no longer crashes planning. Hidden files, `README`, and `LICENSE`
   are left in place as ignored companions. Any other file without an extension
   is reported as an unsupported adjacent file, like unknown extensions are.
+- Existing files and folders no longer block a plan because of how they are
+  named. On macOS and Linux, names with characters such as `?`, `:`, or `"`,
+  or that end in a dot (`S.W.A.T.`), are accepted, and accented letters may be
+  stored in either Unicode form. New names still work on every system.
 - Added `jmo prune-empty-dirs` to remove the source folders a completed apply
   left empty, as a separate step with `--check-only`, an exact confirmation
   token, and its own journal. Only completely empty folders that held moved
@@ -40,6 +51,9 @@ All notable public changes will be documented in this file. The project follows 
 - `1x01-03` and `1x01-1x03` now cover every episode in the range instead of
   only the first. In `S01E05 - 10`, an unpadded number after a spaced dash is
   read as a range only when it is the next episode; otherwise it is the title.
+- Episode numbers above 999 are now recognized, such as `S01E1015`,
+  `Show - 1015`, and `Episode 1015`. A four-digit number that could be a year
+  or a video resolution still needs an explicit marker such as `S01E`.
 - Jellyfin episode files now move with their episode: `<video filename>.nfo`
   and `<video filename>-thumb.<image>` are renamed to the new episode filename
   in the same operation group, so apply and rollback treat them like
