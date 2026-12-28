@@ -130,6 +130,8 @@ The JSON Lines journal is append-only and fsynced after every event. Every event
 
 One moving video and all deterministic companions form one operation group. If a later member fails, already-moved members in that group are verified and atomically restored in reverse order. Empty destination directories are intentionally left in place.
 
+A start record is synced before its move, and a completion record after it. If a crash cuts off the last record, `--resume` ignores the incomplete record, relies on the records before it and on the files themselves, and removes the fragment before writing the next record. A damaged record anywhere else still stops recovery.
+
 The persistent adjacent lock file uses an operating-system advisory lock. A crash releases the lock automatically; its presence alone does not block recovery.
 
 Resume uses the exact same command and approval context plus `--resume`. It validates the existing journal. Completed groups are verified and skipped. If a crash occurred after an atomic rename but before its completion event, resume accepts it only when the source is absent and the exact destination fingerprint matches; otherwise it stops with recovery guidance.

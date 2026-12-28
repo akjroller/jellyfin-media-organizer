@@ -47,6 +47,14 @@ All notable public changes will be documented in this file. The project follows 
   directory they remove again. NFS, SMB, and FUSE mounts that reject
   `RENAME_NOREPLACE` now fail early with a clear explanation instead of a raw
   "Invalid argument" partway through an apply.
+- `jmo quarantine` no longer gets stuck when a reviewed duplicate was already
+  gone. The run completes, resumes, and can be restored; the missing file is
+  skipped, because it was never moved.
+- A crash that cuts off the last line of a journal no longer blocks `--resume`.
+  The incomplete record is dropped before the next one is written. Filenames
+  containing Unicode line separators no longer make apply, rollback,
+  quarantine, or prune journals unreadable. Any other damage still fails
+  closed.
 - Video containers JMO does not organize yet (`.m4v`, `.ts`, `.m2ts`,
   `.webm`, `.mov`, `.wmv`, and others) are now reported instead of being
   dropped silently. They and excluded samples are listed in a new

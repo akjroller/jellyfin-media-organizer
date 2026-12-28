@@ -19,6 +19,7 @@ from .apply_execution import (
     _release_journal_lock,
     probe_no_replace_rename,
 )
+from .journal_io import append_journal_line, read_journal_lines
 from .paths import is_link
 from .quarantine_contract import (
     QuarantineContractError,
@@ -45,6 +46,9 @@ _QUARANTINE_EVENTS = frozenset(
         "run-completed",
     }
 )
+
+
+_ALREADY_ABSENT_RESULT = "already-absent-with-winner-present"
 
 
 class QuarantineExecutionError(RuntimeError):
@@ -96,6 +100,9 @@ class _JournalState:
     completed_members: frozenset[tuple[str, str]]
     started_members: frozenset[tuple[str, str]]
     run_completed: bool
+    # Losers that were already gone when their group was processed.  They were
+    # never moved, so there is nothing in quarantine to verify or restore.
+    absent_members: frozenset[tuple[str, str]] = frozenset()
 
 
 def _timestamp() -> str:
@@ -316,6 +323,7 @@ class _QuarantineJournal:
         self.path = path
         self.prepared = prepared
         self.entries: list[dict[str, object]] = []
+        self._valid_size = 0
         if resume:
             if not path.is_file():
                 raise QuarantineExecutionError(
@@ -329,7 +337,7 @@ class _QuarantineJournal:
 
     def _read(self) -> list[dict[str, object]]:
         try:
-            lines = self.path.read_text(encoding="utf-8").splitlines()
+            lines, self._valid_size = read_journal_lines(self.path)
         except (OSError, UnicodeError) as exc:
             raise QuarantineExecutionError("quarantine journal is unreadable") from exc
         entries: list[dict[str, object]] = []
@@ -418,12 +426,8 @@ class _QuarantineJournal:
             json.dumps(entry, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
             + "\n"
         ).encode("utf-8")
-        mode = "ab" if self.entries else "xb"
         try:
-            with self.path.open(mode) as handle:
-                handle.write(payload)
-                handle.flush()
-                os.fsync(handle.fileno())
+            self._valid_size = append_journal_line(self.path, payload, self._valid_size)
         except OSError as exc:
             raise QuarantineExecutionError(
                 "could not durably append the quarantine journal"
@@ -440,6 +444,7 @@ def _journal_state(
     completed_groups: set[str] = set()
     completed_members: set[tuple[str, str]] = set()
     started_members: set[tuple[str, str]] = set()
+    absent_members: set[tuple[str, str]] = set()
     run_completed = False
     for entry in entries:
         event = cast(str, entry["event"])
@@ -455,6 +460,8 @@ def _journal_state(
         elif event == "member-completed" and key is not None:
             completed_members.add(key)
             started_members.discard(key)
+            if entry.get("result") == _ALREADY_ABSENT_RESULT:
+                absent_members.add(key)
         elif event == "member-rollback-completed" and key is not None:
             completed_members.discard(key)
             started_members.discard(key)
@@ -467,7 +474,25 @@ def _journal_state(
         completed_members=frozenset(completed_members),
         started_members=frozenset(started_members),
         run_completed=run_completed,
+        absent_members=frozenset(absent_members),
     )
+
+
+def _is_quarantined_or_absent(
+    group_id: str,
+    member: QuarantineMember,
+    state: _JournalState,
+    source_root: Path,
+    quarantine_root: Path,
+) -> bool:
+    """Whether a finished member is where the journal says it ended up."""
+
+    expected = (
+        "already-absent"
+        if _member_key(group_id, member) in state.absent_members
+        else "quarantined"
+    )
+    return _member_state(member, source_root, quarantine_root) == expected
 
 
 def _ensure_quarantine_parents(
@@ -745,9 +770,8 @@ def execute_quarantine(
                         "reviewed winner changed after duplicate quarantine"
                     )
                 for member in group.members:
-                    if (
-                        _member_state(member, source_root, quarantine_root)
-                        != "quarantined"
+                    if not _is_quarantined_or_absent(
+                        group.group_id, member, state, source_root, quarantine_root
                     ):
                         raise QuarantineExecutionError(
                             "completed quarantine group no longer matches filesystem"
@@ -785,7 +809,7 @@ def execute_quarantine(
                         "member-completed",
                         group_id=group.group_id,
                         member=member,
-                        result="already-absent-with-winner-present",
+                        result=_ALREADY_ABSENT_RESULT,
                     )
                     continue
                 if member_state != "pending":
@@ -883,13 +907,16 @@ def execute_quarantine(
                     f"duplicate quarantine interrupted safely: {exc}; {recovery}"
                 ) from exc
 
+        final_state = journal.state()
         for group in prepared.plan.groups:
             if _winner_state(group, source_root, organized_root) != "organized":
                 raise QuarantineExecutionError(
                     "post-quarantine winner verification failed"
                 )
             for member in group.members:
-                if _member_state(member, source_root, quarantine_root) != "quarantined":
+                if not _is_quarantined_or_absent(
+                    group.group_id, member, final_state, source_root, quarantine_root
+                ):
                     raise QuarantineExecutionError(
                         "post-quarantine loser verification failed"
                     )
