@@ -34,6 +34,7 @@ class AuditSummary:
     plan_sha256: str | None
     skipped_unsupported_videos: int = 0
     skipped_samples: int = 0
+    skipped_in_ignored_folders: int = 0
 
 
 def plan_library(
@@ -79,4 +80,5 @@ def inspect_audit(run_dir: Path) -> AuditSummary:
         plan_sha256=values.get("plan_sha256"),
         skipped_unsupported_videos=summary_int(values, "skipped_unsupported_videos"),
         skipped_samples=summary_int(values, "skipped_samples"),
+        skipped_in_ignored_folders=summary_int(values, "skipped_in_ignored_folders"),
     )

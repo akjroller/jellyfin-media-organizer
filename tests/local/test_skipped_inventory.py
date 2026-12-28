@@ -236,7 +236,11 @@ def test_cli_json_summary_counts_skipped_files(
     assert _run_cli(tmp_path, monkeypatch, "--json") == PLAN_SUCCESS_EXIT
 
     payload = json.loads(capsys.readouterr().out)
-    assert payload["skipped"] == {"samples": 1, "unsupported_videos": 2}
+    assert payload["skipped"] == {
+        "samples": 1,
+        "unsupported_videos": 2,
+        "in_ignored_folders": 0,
+    }
 
 
 def test_inspect_and_report_surface_skipped_counts(
@@ -266,3 +270,40 @@ def test_inspect_and_report_surface_skipped_counts(
         '"skipped_unsupported_videos":2' in report_text
     )
     assert str(tmp_path) not in report_text
+
+
+def test_a_show_named_like_an_ignored_folder_is_reported(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _touch(tmp_path / "Shows" / "Quarantine" / "Season 1" / "Quarantine S01E01.mkv")
+
+    assert _run_cli(tmp_path, monkeypatch) == PLAN_SUCCESS_EXIT
+
+    out = capsys.readouterr().out
+    assert "Skipped 1 video file(s) in folders JMO ignores by name (Quarantine)" in out
+    assert run_inspect(tmp_path / "audit") == 0
+    assert "Videos in ignored folders 1" in capsys.readouterr().out
+    assert inspect_audit(tmp_path / "audit").skipped_in_ignored_folders == 1
+    rows = (tmp_path / "audit" / "skipped.csv").read_text(encoding="utf-8-sig")
+    assert (
+        "Quarantine/Season 1/Quarantine S01E01.mkv,.mkv,ignored-folder,"
+        "ignored-folder-name:Quarantine\n"
+    ) in rows
+
+
+@pytest.mark.parametrize(
+    "name", ["Thumbs.db", "desktop.ini", "info.txt", f"{SERIES} S01E01.txt"]
+)
+def test_stray_files_stay_in_place_without_blocking(tmp_path: Path, name: str) -> None:
+    shows, destination = _library(tmp_path, with_skipped=False)
+    _touch(shows / SERIES / name)
+
+    outcome = execute_plan(_config(tmp_path, shows, destination, "audit"), _getter)
+
+    assert outcome.preflight.ready
+    (companion,) = outcome.plan.companions
+    assert companion.relative_path == f"{SERIES}/{name}"
+    assert companion.status is CompanionStatus.IGNORED
+    assert companion.destination is None

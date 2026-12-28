@@ -63,7 +63,7 @@ def test_proper_word_without_episode_coordinate_remains_unresolved(tmp_path: Pat
 def test_proper_marker_with_real_extension_is_not_blanket_ignored(tmp_path: Path):
     shows = tmp_path / "Shows"
     _touch(shows / "Example Series" / "Pilot.mkv")
-    _touch(shows / "Example Series" / "Example.Series.S07E07=proper.txt")
+    _touch(shows / "Example Series" / "Example.Series.S07E07=proper.dat")
 
     result = discover_sidecars(
         authorize_shows_root(shows),

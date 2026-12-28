@@ -69,6 +69,8 @@ _EPISODE_GUIDE_DOCUMENT = re.compile(
 # Extensionless names that are never media; hidden files such as .DS_Store are
 # recognized by their leading dot.
 _DOCUMENT_NAMES = frozenset({"license", "readme"})
+# Files Windows Explorer writes into folders by itself.
+_SYSTEM_FILE_NAMES = frozenset({"desktop.ini", "ehthumbs.db", "thumbs.db"})
 _LANGUAGE_TAG = re.compile(r"^[a-z]{2,3}(?:-[a-z]{2,4})?$", re.IGNORECASE)
 _SUBTITLE_FLAGS = frozenset({"default", "forced", "sdh", "cc"})
 
@@ -301,6 +303,8 @@ def _ignored_adjacent_reason(path: Path, extension: str) -> str | None:
         path.name.startswith(".") or path.name.casefold() in _DOCUMENT_NAMES
     ):
         return "known-non-media-file"
+    if path.name.casefold() in _SYSTEM_FILE_NAMES:
+        return "known-system-file"
     if extension in IGNORED_ADJACENT_EXTENSIONS:
         return "explicitly-ignored-adjacent-file"
     if extension in UNSUPPORTED_VIDEO_EXTENSIONS:
@@ -317,6 +321,8 @@ def _ignored_adjacent_reason(path: Path, extension: str) -> str | None:
         return "known-release-marker-artifact"
     if extension == ".txt" and _EPISODE_GUIDE_DOCUMENT.search(path.stem) is not None:
         return "known-episode-guide-document"
+    if extension == ".txt":
+        return "text-document"
     return None
 
 

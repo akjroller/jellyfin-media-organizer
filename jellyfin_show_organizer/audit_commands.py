@@ -49,6 +49,7 @@ def run_inspect(
         "remaining_total": summary_int(values, "remaining_total"),
         "skipped_unsupported_videos": summary_int(values, "skipped_unsupported_videos"),
         "skipped_samples": summary_int(values, "skipped_samples"),
+        "skipped_in_ignored_folders": summary_int(values, "skipped_in_ignored_folders"),
         "plan_sha256": values.get("plan_sha256"),
     }
     if not redact_paths:
@@ -76,6 +77,11 @@ def run_inspect(
             print(
                 f"Unsupported videos {result['skipped_unsupported_videos']} "
                 "(not organized; see skipped.csv)"
+            )
+        if result["skipped_in_ignored_folders"]:
+            print(
+                f"Videos in ignored folders {result['skipped_in_ignored_folders']} "
+                "(skipped because of the folder name; see skipped.csv)"
             )
         if result["readiness_state"] == "apply-ready":
             print("Next step: run jmo apply ... --check-only before any mutation.")
@@ -390,6 +396,7 @@ def run_report(run_dir: Path, output_dir: Path) -> int:
             "duplicate_companions",
             "skipped_samples",
             "skipped_unsupported_videos",
+            "skipped_in_ignored_folders",
         )
     }
     blockers = {key: counts[key] for key in ("suspicious", "unresolved") if counts[key]}
