@@ -452,6 +452,38 @@ def test_duplicate_loser_cannot_remain_matched(tmp_path: Path) -> None:
     assert "duplicate-loser-also-marked-matched" in codes
 
 
+def test_companion_of_duplicate_loser_cannot_move(tmp_path: Path) -> None:
+    shows, source_root, _, destination_root = _roots(tmp_path)
+    subtitle = PreflightRecord(
+        record_id="loser-subtitle",
+        source_relative_path="b.en.srt",
+        status=PreflightStatus.MATCHED,
+        operation_group_id="loser-group",
+        provider_identity="tvmaze:4242",
+        numbering_identity="S01E01",
+        destination_relative_path="Show/Season 01/Episode.en.srt",
+        source_fingerprint=_source(shows, "b.en.srt"),
+        source_video="b.mkv",
+        duplicate=DuplicateDecision(
+            destination_key="show/season 01/episode.mkv",
+            candidates=("a.mkv", "b.mkv"),
+            winner="a.mkv",
+            losers=("b.mkv",),
+            confidence=1.0,
+        ),
+    )
+
+    result = preflight_plan(
+        PLAN_HASH,
+        (subtitle,),
+        source_root=source_root,
+        destination_root=destination_root,
+    )
+    assert [finding.code for finding in result.findings] == [
+        "duplicate-loser-marked-matched"
+    ]
+
+
 def test_preflight_output_is_deterministic_across_input_order(tmp_path: Path) -> None:
     shows, source_root, _, destination_root = _roots(tmp_path)
     first = _source(shows, "a.mkv")

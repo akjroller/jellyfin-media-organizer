@@ -253,6 +253,29 @@ Every audit bundle includes `remaining.csv`. It is the authoritative list of ent
 
 `summary.txt` reports `readiness_state=not-evaluated|apply-ready|blocked`, `apply_safe`, `library_fully_organized`, and remaining totals. `apply_safe=true` means the approved movement subset may cross the apply boundary. It does **not** mean the source tree becomes empty. `library_fully_organized=true` is only reported when no planned leftovers remain at all.
 
+### Which files follow an episode?
+
+Check `sidecars.csv` before approving a move. Suppose a folder contains
+`Alpha Series S01E01.1080p.WEB-DL.mkv` and a 720p copy of the same episode.
+If the plan selects the 1080p copy, read the rows like this.
+
+| File in the source folder | Status | Planned destination |
+| --- | --- | --- |
+| `Alpha Series S01E01.1080p.WEB-DL.en.srt` | `associated` | Beside the selected video, with its new name and the `.en.srt` suffix |
+| The same 1080p stem with `.nfo` or `-thumb.jpg` | `associated` | Beside the video, keeping the respective suffix |
+| The 720p copy's subtitle, NFO and thumbnail | `duplicate` | None. They stay with the duplicate copy |
+| `season.nfo` | `ignored` | None. It stays in place |
+
+At the top of a source show folder, `tvshow.nfo` and recognized artwork such
+as `poster.jpg` follow one moving episode into the organized **show** folder.
+They stay in place if the show is ambiguous, no episode moves, or the file
+would collide with another show file.
+
+A held video's companions are `ignored`. An ambiguous subtitle match is
+`unresolved` and blocks the plan. Check `source_video` and `status` before
+using the destination column. A duplicate video can still list the same
+destination as the winner.
+
 ## Before the first move
 
 Read the reviewed `summary.txt`, `remaining.csv`, and `preflight.txt`. Keep an

@@ -19,23 +19,24 @@ Shows/
     Mystery Collection 01.mkv
 ```
 
-The synthetic provider catalog contains one unambiguous `Example Show` catalog,
-two releases of episode 1, one subtitle companion, one sample, and one title
-that cannot be safely resolved.
+The synthetic provider identifies `Example Show` unambiguously. The folder
+contains two releases of episode 1, a subtitle for episode 2, a poster and a
+sample. The provider cannot safely identify the title in `Mystery Collection`.
 
 ## Plan summary
 
 ```text
-records=6
+records=4
 matched=2
-extra=1
+extra=0
 duplicate=1
 held=0
 suspicious=0
 unresolved=1
 companions=2
-companion_associated=1
-companion_ignored=1
+companion_associated=2
+companion_ignored=0
+skipped_samples=1
 preflight_ready=false
 preflight_findings=1
 ```
@@ -44,9 +45,9 @@ What that means:
 
 - The higher-quality episode 1 release is the proposed winner.
 - The other episode 1 release is a duplicate loser and stays untouched.
-- The subtitle is associated only with the proposed winner.
-- The sample is classified as an extra and is not treated as an episode.
-- The poster is an ignored companion and stays in place.
+- The subtitle follows episode 2 and keeps its `.en.srt` suffix.
+- The sample appears in `skipped.csv` and stays in place.
+- The poster follows the selected episode 1 release into the show folder.
 - `Mystery Collection 01.mkv` is unresolved, so the whole plan remains blocked.
 
 ## Review decision
@@ -65,8 +66,8 @@ reason: no unique provider title and coordinate evidence
 ```
 
 After the unresolved file is explicitly held, the reviewed plan can become
-apply-ready. The duplicate loser, ignored poster, and held source still have
-`destination=null` and remain untouched.
+apply-ready. The duplicate and held source stay in place even though the
+duplicate video retains the winning destination in the audit record.
 
 ## Check-only apply
 
