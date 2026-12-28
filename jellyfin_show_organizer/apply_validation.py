@@ -2,16 +2,13 @@ from __future__ import annotations
 
 import hashlib
 import os
-import re
-import unicodedata
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from .apply_contract import ApplyContract, ApplyMember, ApplyMemberRole
 from .models import SourceFingerprint
-from .paths import is_link
+from .paths import has_drive_prefix, is_link
 
-_WINDOWS_DRIVE = re.compile(r"^[A-Za-z]:")
 _HASH_CHUNK_SIZE = 1024 * 1024
 
 
@@ -58,8 +55,10 @@ def validate_apply_roots(
 
 
 def _relative_parts(value: str, label: str) -> tuple[str, ...]:
-    normalized = unicodedata.normalize("NFC", value.replace("\\", "/"))
-    if not normalized or _WINDOWS_DRIVE.match(normalized):
+    # Keep the spelling as it is: on Linux, two Unicode forms of one name are
+    # two different files.
+    normalized = value.replace("\\", "/")
+    if not normalized or has_drive_prefix(normalized):
         raise ApplyFilesystemError(f"{label} must be a safe relative path")
     raw_parts = normalized.split("/")
     if any(part in {"", ".", ".."} for part in raw_parts):
