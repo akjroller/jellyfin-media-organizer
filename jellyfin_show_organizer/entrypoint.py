@@ -13,6 +13,7 @@ from .apply_scope import ApplyScopeError
 from .apply_scope_cli import bind_optional_scope, register_apply_scope_commands
 from .apply_validation import ApplyFilesystemError, validate_apply_roots
 from .jellyfin_cli import register_jellyfin_commands
+from .organize_cli import register_organize_commands, run_simple_start
 from .prune_cli import register_prune_commands
 from .quarantine_cli import register_quarantine_commands
 from .rollback_execution import (
@@ -23,19 +24,17 @@ from .rollback_execution import (
     total_rollback_members,
 )
 from .run_provenance import detect_source_revision
-from .wizard import (
-    run_wizard,
-)
 
 CommandHandler = Callable[[argparse.Namespace], int]
 ROLLBACK_FAILED_EXIT = 31
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """The full CLI: core commands plus scope, rollback, quarantine, and prune."""
+    """The full CLI: organize and undo, plus every step of the reviewed flow."""
 
     return cli.build_parser(
         extensions=(
+            register_organize_commands,
             register_apply_scope_commands,
             _register_rollback_command,
             register_quarantine_commands,
@@ -250,12 +249,11 @@ def _run_rollback(args: argparse.Namespace) -> int:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    # A bare `jmo` is the friendly first-run entrypoint.  Keep the explicit
-    # subcommands available for automation and advanced users, but do not make
-    # a new user discover the wizard command before they can get started.
+    # A bare `jmo` is the friendly first-run entrypoint: it asks for a folder and
+    # organizes it. `jmo wizard` is the step-by-step setup for the reviewed flow.
     effective_argv = list(sys.argv[1:] if argv is None else argv)
     if not effective_argv:
-        return run_wizard()
+        return run_simple_start()
     parser = build_parser()
     args = parser.parse_args(effective_argv)
     handler = cast(CommandHandler, args.handler)
