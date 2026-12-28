@@ -72,6 +72,9 @@ All notable public changes will be documented in this file. The project follows 
   and provenance digests. Plans written by JMO already conform; only
   hand-edited or corrupted plan files are newly rejected, before review or
   apply can use them.
+- Plans now record the TMDb lookups they relied on, next to the TVMaze ones, so
+  the plan hash covers them. Lookups made for reviewed decisions are recorded
+  too.
 - `jmo apply --resume` no longer gets stuck after an automatic group rollback
   whose completion could not be journaled (for example because the journal
   device failed after the media was already restored). Resume now recognizes
