@@ -16,11 +16,23 @@ All notable public changes will be documented in this file. The project follows 
   reason, on a name collision, in a folder whose episodes do not resolve to
   exactly one moving show, or when the organized show folder already has the
   file; existing organized artwork is never replaced.
+- A file without an extension next to a video, such as `.DS_Store` or
+  `README`, no longer crashes planning. Hidden files, `README`, and `LICENSE`
+  are left in place as ignored companions. Any other file without an extension
+  is reported as an unsupported adjacent file, like unknown extensions are.
 - Added `jmo prune-empty-dirs` to remove the source folders a completed apply
   left empty, as a separate step with `--check-only`, an exact confirmation
   token, and its own journal. Only completely empty folders that held moved
   files (and their parents below the Shows root) are removed, deepest first.
   `jmo restore-pruned-dirs` recreates them so `jmo rollback` keeps working.
+- Episodes numbered without a season, such as `Season 2/Episode 05.mkv`,
+  `Season 2/Show - 05.mkv`, or `Show S2 - 05.mkv`, are no longer planned as
+  season 1. A season in the filename decides the season. For a season folder,
+  the provider catalog decides whether the files count per season or use
+  absolute numbers, and a number that fits both stays unresolved.
+- `1x01-03` and `1x01-1x03` now cover every episode in the range instead of
+  only the first. In `S01E05 - 10`, an unpadded number after a spaced dash is
+  read as a range only when it is the next episode; otherwise it is the title.
 - Jellyfin episode files now move with their episode: `<video filename>.nfo`
   and `<video filename>-thumb.<image>` are renamed to the new episode filename
   in the same operation group, so apply and rollback treat them like
@@ -48,6 +60,14 @@ All notable public changes will be documented in this file. The project follows 
   directory they remove again. NFS, SMB, and FUSE mounts that reject
   `RENAME_NOREPLACE` now fail early with a clear explanation instead of a raw
   "Invalid argument" partway through an apply.
+- `jmo quarantine` no longer gets stuck when a reviewed duplicate was already
+  gone. The run completes, resumes, and can be restored; the missing file is
+  skipped, because it was never moved.
+- A crash that cuts off the last line of a journal no longer blocks `--resume`.
+  The incomplete record is dropped before the next one is written. Filenames
+  containing Unicode line separators no longer make apply, rollback,
+  quarantine, or prune journals unreadable. Any other damage still fails
+  closed.
 - Video containers JMO does not organize yet (`.m4v`, `.ts`, `.m2ts`,
   `.webm`, `.mov`, `.wmv`, and others) are now reported instead of being
   dropped silently. They and excluded samples are listed in a new

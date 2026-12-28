@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
+from .journal_io import read_journal_lines
 from .paths import is_link
 
 PRUNE_JOURNAL_SCHEMA_VERSION = 1
@@ -108,7 +109,7 @@ def _moved_sources(apply_journal: Path) -> tuple[str, ...]:
     if is_link(apply_journal):
         raise PruneError("apply journal cannot be a symlink")
     try:
-        lines = apply_journal.read_text(encoding="utf-8").splitlines()
+        lines, _size = read_journal_lines(apply_journal)
     except (OSError, UnicodeError) as exc:
         raise PruneError("apply journal is unreadable") from exc
     moved: dict[str, str] = {}
@@ -311,7 +312,7 @@ def _removed_directories(prune_journal: Path) -> tuple[str, ...]:
     if is_link(prune_journal):
         raise PruneError("prune journal cannot be a symlink")
     try:
-        lines = prune_journal.read_text(encoding="utf-8").splitlines()
+        lines, _size = read_journal_lines(prune_journal)
     except (OSError, UnicodeError) as exc:
         raise PruneError("prune journal is unreadable") from exc
     removed: list[str] = []

@@ -31,6 +31,7 @@ from .apply_validation import (
     revalidate_apply_member,
     validate_apply_roots,
 )
+from .journal_io import append_journal_line, read_journal_lines
 from .models import CacheSnapshot, SourceFingerprint
 from .paths import is_link
 
@@ -347,6 +348,7 @@ class _Journal:
         self.path = path
         self.prepared = prepared
         self.entries: list[dict[str, object]] = []
+        self._valid_size = 0
         if resume:
             if not path.is_file():
                 raise ApplyExecutionError("resume journal does not exist")
@@ -357,7 +359,7 @@ class _Journal:
     def _read(self) -> list[dict[str, object]]:
         entries: list[dict[str, object]] = []
         try:
-            lines = self.path.read_text(encoding="utf-8").splitlines()
+            lines, self._valid_size = read_journal_lines(self.path)
         except (OSError, UnicodeError) as exc:
             raise ApplyExecutionError("apply journal is unreadable") from exc
         for sequence, line in enumerate(lines, 1):
@@ -440,12 +442,8 @@ class _Journal:
             json.dumps(entry, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
             + "\n"
         ).encode("utf-8")
-        mode = "ab" if self.entries else "xb"
         try:
-            with self.path.open(mode) as handle:
-                handle.write(payload)
-                handle.flush()
-                os.fsync(handle.fileno())
+            self._valid_size = append_journal_line(self.path, payload, self._valid_size)
         except OSError as exc:
             raise ApplyExecutionError(
                 "could not durably append the apply journal"

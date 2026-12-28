@@ -19,9 +19,8 @@ from .apply_execution import (
     _release_journal_lock,
     probe_no_replace_rename,
 )
-from .quarantine_contract import (
-    QuarantineMember,
-)
+from .journal_io import append_journal_line, read_journal_lines
+from .quarantine_contract import QuarantineGroup, QuarantineMember
 from .quarantine_execution import (
     PreparedQuarantine,
     QuarantineExecutionError,
@@ -59,6 +58,15 @@ class PreparedQuarantineRestore:
     prepared: PreparedQuarantine
     quarantine_journal_path: Path
     quarantine_journal_sha256: str
+    # Losers that were gone before quarantine and so were never moved there.
+    absent_members: frozenset[tuple[str, str]] = frozenset()
+
+    def restorable(self, group: QuarantineGroup) -> tuple[QuarantineMember, ...]:
+        return tuple(
+            member
+            for member in group.members
+            if _member_key(group.group_id, member) not in self.absent_members
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -131,6 +139,7 @@ class _RestoreJournal:
         self.path = path
         self.prepared = prepared
         self.entries: list[dict[str, object]] = []
+        self._valid_size = 0
         if resume:
             if not path.is_file():
                 raise QuarantineExecutionError("resume restore journal does not exist")
@@ -142,7 +151,7 @@ class _RestoreJournal:
 
     def _read(self) -> list[dict[str, object]]:
         try:
-            lines = self.path.read_text(encoding="utf-8").splitlines()
+            lines, self._valid_size = read_journal_lines(self.path)
         except (OSError, UnicodeError) as exc:
             raise QuarantineExecutionError("restore journal is unreadable") from exc
         entries: list[dict[str, object]] = []
@@ -211,12 +220,8 @@ class _RestoreJournal:
             json.dumps(entry, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
             + "\n"
         ).encode("utf-8")
-        mode = "ab" if self.entries else "xb"
         try:
-            with self.path.open(mode) as handle:
-                handle.write(payload)
-                handle.flush()
-                os.fsync(handle.fileno())
+            self._valid_size = append_journal_line(self.path, payload, self._valid_size)
         except OSError as exc:
             raise QuarantineExecutionError(
                 "could not durably append the restore journal"
@@ -230,7 +235,7 @@ class _RestoreJournal:
 def _validate_completed_quarantine_journal(
     prepared: PreparedQuarantine,
     path: Path,
-) -> str:
+) -> tuple[str, frozenset[tuple[str, str]]]:
     if path.is_symlink() or not path.is_file():
         raise QuarantineExecutionError(
             "quarantine restore requires a regular completed quarantine journal"
@@ -251,7 +256,7 @@ def _validate_completed_quarantine_journal(
         raise QuarantineExecutionError(
             "quarantine journal does not contain every duplicate loser member"
         )
-    return _sha256_file(path, "quarantine journal")
+    return _sha256_file(path, "quarantine journal"), state.absent_members
 
 
 def prepare_quarantine_restore(
@@ -262,11 +267,12 @@ def prepare_quarantine_restore(
         resolved = quarantine_journal_path.expanduser().resolve(strict=True)
     except OSError as exc:
         raise QuarantineExecutionError("quarantine journal does not exist") from exc
-    digest = _validate_completed_quarantine_journal(prepared, resolved)
+    digest, absent_members = _validate_completed_quarantine_journal(prepared, resolved)
     return PreparedQuarantineRestore(
         prepared=prepared,
         quarantine_journal_path=resolved,
         quarantine_journal_sha256=digest,
+        absent_members=absent_members,
     )
 
 
@@ -277,7 +283,7 @@ def _restore_all_state(
     expected: str,
 ) -> None:
     for group in prepared.prepared.plan.groups:
-        for member in group.members:
+        for member in prepared.restorable(group):
             if _restore_state(member, source_root, quarantine_root) != expected:
                 raise QuarantineExecutionError(
                     f"quarantine restore expected every member to be {expected}"
@@ -358,7 +364,7 @@ def execute_quarantine_restore(
         completed_groups = set(state.completed_groups)
         for group in reversed(prepared.prepared.plan.groups):
             if group.group_id in completed_groups:
-                for member in group.members:
+                for member in prepared.restorable(group):
                     if (
                         _restore_state(member, source_root, quarantine_root)
                         != "restored"
@@ -370,7 +376,7 @@ def execute_quarantine_restore(
             current = journal.state()
             pending: list[QuarantineMember] = []
             recovered: list[QuarantineMember] = []
-            for member in reversed(group.members):
+            for member in reversed(prepared.restorable(group)):
                 key = _member_key(group.group_id, member)
                 member_state = _restore_state(member, source_root, quarantine_root)
                 if key in current.completed_members:

@@ -252,3 +252,33 @@ def test_cli_check_then_prune_then_restore(
     )
     assert "Recreated 2 folder(s)." in capsys.readouterr().out
     assert (source / "Show" / "Season 1").is_dir()
+
+
+def test_filenames_with_line_separators_keep_every_journal_readable(
+    tmp_path: Path,
+) -> None:
+    folder = "Show\u2028A\u0085B"
+    source, destination, prepared, journal = _applied(
+        tmp_path, {f"{folder}/episode.mkv": f"{folder}/Season 01/S01E01.mkv"}
+    )
+
+    plan = plan_prune(source, journal)
+    assert plan.directories == (folder,)
+    prune_journal = tmp_path / "prune.jsonl"
+    execute_prune(plan, journal, confirm=plan.token, journal_path=prune_journal)
+    # A crash that cuts off a later record keeps the folders before it.
+    with prune_journal.open("ab") as handle:
+        handle.write(b'{"event":"dir')
+    assert restore_pruned_dirs(source, prune_journal) == (folder,)
+
+    rollback = prepare_rollback(prepared, journal)
+    rollback_journal = tmp_path / "rollback.jsonl"
+    for resume in (False, True):
+        execute_rollback(
+            rollback,
+            source,
+            destination,
+            rollback_journal_path=rollback_journal,
+            resume=resume,
+        )
+    assert (source / folder / "episode.mkv").read_bytes() == b"video-0"

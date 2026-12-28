@@ -56,6 +56,10 @@ The following never move:
 
 Eligibility is determined by terminal status and the validated operation-group contract, never by `destination != null`.
 
+See the [worked example of files left in place](review-workflow.md#reading-a-plan-with-leftovers)
+for the difference between a possible extra and an eligible one, and why a
+duplicate with a destination can still stay behind.
+
 ## Required check-only pass
 
 Use fabricated paths in documentation and public reports. On a private machine, supply the exact local artifacts and approval values:
@@ -129,6 +133,8 @@ If `--confirm-apply` is omitted, a real interactive terminal must type the compl
 The JSON Lines journal is append-only and fsynced after every event. Every event carries the exact plan hash, review-session hash, source revision, sequence, result, and relevant group/member paths. Member start entries include the planned fingerprint pre-state and recovery identity.
 
 One moving video and all deterministic companions form one operation group. If a later member fails, already-moved members in that group are verified and atomically restored in reverse order. Empty destination directories are intentionally left in place.
+
+A start record is synced before its move, and a completion record after it. If a crash cuts off the last record, `--resume` ignores the incomplete record, relies on the records before it and on the files themselves, and removes the fragment before writing the next record. A damaged record anywhere else still stops recovery.
 
 The persistent adjacent lock file uses an operating-system advisory lock. A crash releases the lock automatically; its presence alone does not block recovery.
 

@@ -24,6 +24,7 @@ from .apply_execution import (
     probe_no_replace_rename,
 )
 from .apply_validation import validate_apply_roots
+from .journal_io import append_journal_line, read_journal_lines
 
 _ROLLBACK_JOURNAL_SCHEMA_VERSION = 1
 _ROLLBACK_EVENTS = frozenset(
@@ -266,6 +267,7 @@ class _RollbackJournal:
         self.path = path
         self.prepared = prepared
         self.entries: list[dict[str, object]] = []
+        self._valid_size = 0
         if resume:
             if not path.is_file():
                 raise RollbackExecutionError("resume rollback journal does not exist")
@@ -277,7 +279,7 @@ class _RollbackJournal:
 
     def _read(self) -> list[dict[str, object]]:
         try:
-            lines = self.path.read_text(encoding="utf-8").splitlines()
+            lines, self._valid_size = read_journal_lines(self.path)
         except (OSError, UnicodeError) as exc:
             raise RollbackExecutionError("rollback journal is unreadable") from exc
         entries: list[dict[str, object]] = []
@@ -366,12 +368,8 @@ class _RollbackJournal:
             json.dumps(entry, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
             + "\n"
         ).encode("utf-8")
-        mode = "ab" if self.entries else "xb"
         try:
-            with self.path.open(mode) as handle:
-                handle.write(payload)
-                handle.flush()
-                os.fsync(handle.fileno())
+            self._valid_size = append_journal_line(self.path, payload, self._valid_size)
         except OSError as exc:
             raise RollbackExecutionError(
                 "could not durably append the rollback journal"
