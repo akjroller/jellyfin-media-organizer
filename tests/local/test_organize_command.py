@@ -1,0 +1,683 @@
+"""End-to-end checks of ``jmo organize`` and ``jmo undo`` on made-up libraries."""
+
+from __future__ import annotations
+
+import json
+import os
+import unicodedata
+from collections.abc import Callable, Mapping
+from pathlib import Path
+
+import pytest
+
+from jellyfin_show_organizer import (
+    apply_execution,
+    organize_cli,
+    organize_plan,
+    organize_run,
+)
+from jellyfin_show_organizer.entrypoint import main
+from jellyfin_show_organizer.organize_cli import organize, run_simple_start, run_undo
+from jellyfin_show_organizer.organize_plan import OrganizeError
+
+pytestmark = pytest.mark.local
+
+CATALOG: dict[str, tuple[int, str, list[tuple[int, int, str]]]] = {
+    "Alpha Show": (
+        1,
+        "2015-01-01",
+        [(1, 1, "Pilot"), (1, 2, "Second"), (2, 1, "Return"), (2, 2, "What: Now?")],
+    ),
+}
+
+
+def fake_getter(url: str, params: Mapping[str, str] | None = None) -> object:
+    if "search" in url:
+        query = (params or {})["q"].casefold()
+        return [
+            {"score": 1.0, "show": {"id": show_id, "name": name, "premiered": day}}
+            for name, (show_id, day, _) in CATALOG.items()
+            if name.casefold() in query
+        ]
+    for show_id, _, episodes in CATALOG.values():
+        if f"/{show_id}/episodes" in url:
+            return [
+                {
+                    "id": show_id * 1000 + index,
+                    "season": season,
+                    "number": number,
+                    "name": title,
+                    "airdate": f"2015-01-{index + 1:02d}",
+                    "type": "regular",
+                }
+                for index, (season, number, title) in enumerate(episodes)
+            ]
+    return []
+
+
+class Library:
+    """A throwaway media folder plus the state folder kept beside it."""
+
+    def __init__(self, base: Path, name: str = "Media") -> None:
+        self.root = base / name
+        self.root.mkdir()
+        self.state = base / "state"
+        self._size = 0
+
+    def add(self, *paths: str, size: int | None = None) -> Library:
+        for path in paths:
+            self._size += 1
+            target = self.root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(b"x" * (self._size if size is None else size))
+        return self
+
+    def files(self, root: Path | None = None) -> set[str]:
+        base = root or self.root
+        return {p.relative_to(base).as_posix() for p in base.rglob("*") if p.is_file()}
+
+    def organize(self, **options: object) -> int:
+        settings: dict[str, object] = {
+            "assume_yes": True,
+            "state_dir": self.state,
+            "getter": fake_getter,
+        }
+        settings.update(options)
+        return organize(str(self.root), **settings)  # type: ignore[arg-type]
+
+    def undo(self) -> int:
+        return run_undo(assume_yes=True, state_dir=self.state)
+
+
+@pytest.fixture
+def library(tmp_path: Path) -> Library:
+    return Library(tmp_path)
+
+
+def test_mixed_folder_becomes_movies_and_shows(library: Library) -> None:
+    library.add(
+        "Beta.Movie.1999.1080p.BluRay.x264-GRP/beta.movie.1999.1080p.mkv",
+        "Beta.Movie.1999.1080p.BluRay.x264-GRP/beta.movie.1999.1080p.English.srt",
+        "Alpha Show/Season 1/Alpha.Show.S01E01.720p.mkv",
+        "Alpha Show/Season 1/Alpha.Show.S01E01.720p.en.forced.srt",
+        "Alpha Show/Season 1/02 - Second.mkv",
+        "Alpha Show/tvshow.nfo",
+        "Alpha.Show.S02E02.720p-GRP/as.s02e02.mkv",
+    )
+    before = library.files()
+
+    assert library.organize() == 0
+    assert library.files() == {
+        "Movies/Beta Movie (1999)/Beta Movie (1999).mkv",
+        "Movies/Beta Movie (1999)/Beta Movie (1999).en.srt",
+        "Shows/Alpha Show (2015)/Season 01/Alpha Show (2015) S01E01 - Pilot.mkv",
+        "Shows/Alpha Show (2015)/Season 01/"
+        "Alpha Show (2015) S01E01 - Pilot.en.forced.srt",
+        "Shows/Alpha Show (2015)/Season 01/Alpha Show (2015) S01E02 - Second.mkv",
+        "Shows/Alpha Show (2015)/Season 02/Alpha Show (2015) S02E02 - What - Now.mkv",
+        "Shows/Alpha Show (2015)/tvshow.nfo",
+    }
+    # The emptied release folders are gone, and undo brings everything back.
+    assert {p.name for p in library.root.iterdir()} == {"Movies", "Shows"}
+    assert library.undo() == 0
+    assert library.files() == before
+    assert not (library.root / "Movies").exists()
+
+
+def test_second_run_changes_nothing(
+    library: Library, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library.add(
+        "Beta Movie 1999 1080p.mkv",
+        "Beta Movie 1999 2160p.mkv",
+        "Beta Movie 1999 Unrated.mkv",
+        "Gamma Movie 1954 CD1.avi",
+        "Gamma Movie 1954 CD2.avi",
+        "Alpha.Show.S01E01-E02.mkv",
+        "Unknown.Show.S03E04.The.Name.720p.mkv",
+    )
+    assert library.organize() == 0
+    after = library.files()
+    assert after == {
+        "Movies/Beta Movie (1999)/Beta Movie (1999) - 1080p.mkv",
+        "Movies/Beta Movie (1999)/Beta Movie (1999) - 2160p.mkv",
+        "Movies/Beta Movie (1999)/Beta Movie (1999) - Unrated.mkv",
+        "Movies/Gamma Movie (1954)/Gamma Movie (1954)-part1.avi",
+        "Movies/Gamma Movie (1954)/Gamma Movie (1954)-part2.avi",
+        "Shows/Alpha Show (2015)/Season 01/"
+        "Alpha Show (2015) S01E01-E02 - Pilot + Second.mkv",
+        "Shows/Unknown Show/Season 03/Unknown Show S03E04 - The Name.mkv",
+    }
+    capsys.readouterr()
+    assert library.organize() == 0
+    assert library.files() == after
+    assert "Nothing to move." in capsys.readouterr().out
+    assert library.organize(offline=True) == 0
+    assert library.files() == after
+
+
+def test_unclear_files_are_left_alone_without_blocking(
+    library: Library, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library.add(
+        "VID_20230101_1234.mp4",
+        "Old.flv",
+        "Disc/VIDEO_TS/VTS_01_1.VOB",
+        "Beta Movie (1999).mkv",
+        "Sample/beta-sample.mkv",
+        "Loose/Trailers/thing.mkv",
+        ".hidden/Secret (2001).mkv",
+        "Thumbs.db",
+    )
+    assert library.organize() == 0
+    out = capsys.readouterr().out
+    assert "couldn't tell what movie or show this is" in out
+    assert "DVD/Blu-ray folders aren't supported yet" in out
+    assert ".flv files aren't supported yet" in out
+    assert "which title this extra is for" in out
+    assert library.files() == {
+        "VID_20230101_1234.mp4",
+        "Old.flv",
+        "Disc/VIDEO_TS/VTS_01_1.VOB",
+        "Sample/beta-sample.mkv",
+        "Loose/Trailers/thing.mkv",
+        ".hidden/Secret (2001).mkv",
+        "Thumbs.db",
+        "Movies/Beta Movie (1999)/Beta Movie (1999).mkv",
+    }
+
+
+def test_best_copy_is_kept_and_the_other_stays_put(library: Library) -> None:
+    library.add("a/Alpha.Show.S01E01.720p.mkv", size=900)
+    library.add("b/Alpha.Show.S01E01.1080p.mkv", size=10)
+    library.add("c/Beta Movie (1999).mkv", size=10)
+    library.add("d/Beta Movie (1999).mp4", size=900)
+    assert library.organize() == 0
+    show = "Shows/Alpha Show (2015)/Season 01/Alpha Show (2015) S01E01 - Pilot.mkv"
+    assert library.files() == {
+        show,
+        "a/Alpha.Show.S01E01.720p.mkv",
+        "c/Beta Movie (1999).mkv",
+        "Movies/Beta Movie (1999)/Beta Movie (1999).mp4",
+    }
+    assert (library.root / show).stat().st_size == 10
+    # A later arrival never replaces what is already organized.
+    library.add("new/Alpha.Show.S01E01.2160p.mkv")
+    assert library.organize() == 0
+    assert "new/Alpha.Show.S01E01.2160p.mkv" in library.files()
+
+
+def test_movie_folder_extras_subtitles_and_artwork(library: Library) -> None:
+    library.add(
+        "Beta Movie (2010)/movie.mkv",
+        "Beta Movie (2010)/Subs/2_English.srt",
+        "Beta Movie (2010)/Subs/3_English.srt",
+        "Beta Movie (2010)/Subs/4_French.idx",
+        "Beta Movie (2010)/Subs/4_French.sub",
+        "Beta Movie (2010)/poster.jpg",
+        "Beta Movie (2010)/Featurettes/Making Of.mkv",
+        "Beta Movie (2010)/movie-trailer.mp4",
+    )
+    assert library.organize() == 0
+    folder = "Movies/Beta Movie (2010)"
+    assert library.files() == {
+        f"{folder}/Beta Movie (2010).mkv",
+        f"{folder}/Beta Movie (2010).en.srt",
+        f"{folder}/Beta Movie (2010).2.en.srt",
+        f"{folder}/Beta Movie (2010).fr.idx",
+        f"{folder}/Beta Movie (2010).fr.sub",
+        f"{folder}/poster.jpg",
+        f"{folder}/featurettes/Making Of.mkv",
+        f"{folder}/trailers/movie-trailer.mp4",
+    }
+
+
+def test_episode_subtitles_in_a_subs_folder(library: Library) -> None:
+    library.add(
+        "Alpha.Show.S01.720p/Alpha.Show.S01E01.mkv",
+        "Alpha.Show.S01.720p/Alpha.Show.S01E02.mkv",
+        "Alpha.Show.S01.720p/Subs/Alpha.Show.S01E01/2_English.srt",
+        "Alpha.Show.S01.720p/Subs/Alpha.Show.S01E02.eng.srt",
+    )
+    assert library.organize() == 0
+    season = "Shows/Alpha Show (2015)/Season 01/Alpha Show (2015)"
+    assert library.files() == {
+        f"{season} S01E01 - Pilot.mkv",
+        f"{season} S01E01 - Pilot.en.srt",
+        f"{season} S01E02 - Second.mkv",
+        f"{season} S01E02 - Second.eng.srt",
+    }
+
+
+@pytest.mark.parametrize("name", ["10x10 (2018)", "Beta Part 2 (2011)", "13 (2010)"])
+def test_movies_with_confusing_numbers(library: Library, name: str) -> None:
+    library.add(f"{name}.mkv")
+    assert library.organize() == 0
+    assert library.files() == {f"Movies/{name}/{name}.mkv"}
+
+
+def test_existing_library_folders_are_reused(library: Library) -> None:
+    library.add(
+        "Films/Beta Movie (1999)/Beta Movie (1999).mkv",
+        "Kids Movies/gamma.movie.2001.mkv",
+        "TV Shows/Alpha Show/S01E01.mkv",
+        "Downloads/Delta Movie 2005.mkv",
+        "Anime/Omega Show/Season 1/Omega Show - 01.mkv",
+    )
+    assert library.organize() == 0
+    assert library.files() == {
+        "Films/Beta Movie (1999)/Beta Movie (1999).mkv",
+        "Kids Movies/Gamma Movie (2001)/Gamma Movie (2001).mkv",
+        "TV Shows/Alpha Show (2015)/Season 01/Alpha Show (2015) S01E01 - Pilot.mkv",
+        "Films/Delta Movie (2005)/Delta Movie (2005).mkv",
+        "Anime/Omega Show/Season 01/Omega Show S01E01.mkv",
+    }
+
+
+def test_library_root_is_organized_directly(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    movies = Library(tmp_path, "Movies").add(
+        "no year here.mkv", "Alpha.Show.S01E01.mkv"
+    )
+    assert movies.organize() == 0
+    assert movies.files() == {
+        "No Year Here/No Year Here.mkv",
+        "Alpha.Show.S01E01.mkv",
+    }
+    out = capsys.readouterr().out
+    assert "no year in the name" in out
+    assert "use --to" in out
+
+
+def test_other_destinations(library: Library, tmp_path: Path) -> None:
+    library.add("Beta Movie (1999).mkv", "keep.txt")
+    target = tmp_path / "Organized"
+    assert library.organize(to=str(target)) == 0
+    assert library.files(target) == {"Movies/Beta Movie (1999)/Beta Movie (1999).mkv"}
+    assert library.undo() == 0
+    assert library.files() == {"Beta Movie (1999).mkv", "keep.txt"}
+
+    # A destination inside the source is recognized on the next run.
+    inside = library.root / "Jellyfin"
+    assert library.organize(to=str(inside)) == 0
+    assert library.organize(to=str(inside)) == 0
+    assert library.files() == {
+        "keep.txt",
+        "Jellyfin/Movies/Beta Movie (1999)/Beta Movie (1999).mkv",
+    }
+
+    # A source inside the destination works too.
+    library.add("Incoming/Gamma Movie (2001).mkv")
+    code = organize(
+        str(library.root / "Incoming"),
+        to=str(library.root),
+        assume_yes=True,
+        state_dir=library.state,
+        getter=fake_getter,
+    )
+    assert code == 0
+    assert "Movies/Gamma Movie (2001)/Gamma Movie (2001).mkv" in library.files()
+
+
+def test_preview_and_answering_no_move_nothing(
+    library: Library, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library.add(*(f"Beta Movie {n} (1999).mkv" for n in range(12)))
+    before = library.files()
+    assert library.organize(dry_run=True) == 0
+    assert "Preview only" in capsys.readouterr().out
+    assert library.organize(assume_yes=False, input_fn=lambda _: "") == 0
+    assert "...and 4 more" in capsys.readouterr().out
+    assert library.files() == before
+    assert library.undo() == 0
+    assert "Nothing to undo." in capsys.readouterr().out
+    assert library.organize(assume_yes=False, input_fn=lambda _: "y") == 0
+    assert library.files() != before
+
+
+def test_existing_destination_is_never_overwritten(library: Library) -> None:
+    library.add("Movies/Beta Movie (1999)/Beta Movie (1999).mkv/keep.txt")
+    library.add("Beta Movie (1999).mkv")
+    before = library.files()
+    assert library.organize() == 0
+    assert library.files() == before
+
+
+def test_a_file_that_cannot_move_does_not_stop_the_rest(
+    library: Library,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    library.add("Alpha Movie (1999).mkv", "Beta Movie (1999).mkv", "Zeta (1999).mkv")
+    before = library.files()
+    real = apply_execution._atomic_rename_no_replace
+
+    def locked(source: Path, destination: Path) -> None:
+        if source.name.startswith("Beta"):
+            raise PermissionError("file is open")
+        real(source, destination)
+
+    monkeypatch.setattr(apply_execution, "_atomic_rename_no_replace", locked)
+    assert library.organize() == organize_cli.ORGANIZE_PARTIAL_EXIT
+    assert "Couldn't move Beta Movie (1999).mkv" in capsys.readouterr().out
+    assert library.files() == {
+        "Movies/Alpha Movie (1999)/Alpha Movie (1999).mkv",
+        "Beta Movie (1999).mkv",
+        "Movies/Zeta (1999)/Zeta (1999).mkv",
+    }
+    assert library.undo() == 0
+    assert library.files() == before
+
+
+def _stop_after(
+    monkeypatch: pytest.MonkeyPatch, event: str, count: int
+) -> Callable[[], None]:
+    """Simulate a power cut: the process dies right after one journal record."""
+
+    real = apply_execution._Journal.append
+    seen = 0
+
+    class PowerCut(BaseException):
+        pass
+
+    def append(self: object, name: str, **options: object) -> None:
+        nonlocal seen
+        real(self, name, **options)  # type: ignore[arg-type]
+        if name == event:
+            seen += 1
+            if seen == count:
+                raise PowerCut
+
+    monkeypatch.setattr(apply_execution._Journal, "append", append)
+
+    def restore() -> None:
+        monkeypatch.setattr(apply_execution._Journal, "append", real)
+
+    restore.error = PowerCut  # type: ignore[attr-defined]
+    return restore
+
+
+@pytest.mark.parametrize(
+    ("event", "count"),
+    [("run-started", 1), ("member-started", 2), ("group-completed", 2)],
+)
+@pytest.mark.parametrize("then", ["undo", "organize"])
+def test_power_cut(
+    library: Library,
+    monkeypatch: pytest.MonkeyPatch,
+    event: str,
+    count: int,
+    then: str,
+) -> None:
+    library.add("Alpha Movie (1999).mkv", "Beta Movie (1999).mkv", "Zeta (1999).mkv")
+    before = library.files()
+    restore = _stop_after(monkeypatch, event, count)
+    with pytest.raises(restore.error):  # type: ignore[attr-defined]
+        library.organize()
+    restore()
+    if then == "organize":
+        assert library.organize() == 0
+        assert all(path.startswith("Movies/") for path in library.files())
+        while organize_run.saved_runs(library.state):
+            assert library.undo() == 0
+    else:
+        assert library.undo() == 0
+    assert library.files() == before
+
+
+def test_interrupted_undo_carries_on(
+    library: Library, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from jellyfin_show_organizer import rollback_execution
+
+    library.add("Alpha Movie (1999).mkv", "Beta Movie (1999).mkv")
+    before = library.files()
+    assert library.organize() == 0
+    real = rollback_execution._atomic_rename_no_replace
+
+    def broken(source: Path, destination: Path) -> None:
+        if "Alpha" in source.name:
+            raise OSError("drive went away")
+        real(source, destination)
+
+    monkeypatch.setattr(rollback_execution, "_atomic_rename_no_replace", broken)
+    with pytest.raises(OrganizeError):
+        library.undo()
+    monkeypatch.setattr(rollback_execution, "_atomic_rename_no_replace", real)
+    assert library.undo() == 0
+    assert library.files() == before
+
+
+def test_unreachable_provider_is_asked_once(
+    library: Library, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library.add("One.Show.S01E01.mkv", "Two.Show.S01E01.mkv")
+    calls = 0
+
+    def down(url: str, params: Mapping[str, str] | None = None) -> object:
+        nonlocal calls
+        calls += 1
+        raise ConnectionError("offline")
+
+    assert library.organize(getter=down) == 0
+    assert calls == 1
+    assert "Couldn't reach the TV database" in capsys.readouterr().out
+    assert library.files() == {
+        "Shows/One Show/Season 01/One Show S01E01.mkv",
+        "Shows/Two Show/Season 01/Two Show S01E01.mkv",
+    }
+
+
+def test_helpful_errors(library: Library, tmp_path: Path) -> None:
+    with pytest.raises(OrganizeError, match="doesn't exist"):
+        organize(str(tmp_path / "missing"), state_dir=library.state)
+    with pytest.raises(OrganizeError, match="doesn't exist"):
+        library.organize(to=str(tmp_path / "no" / "such"))
+    with pytest.raises(OrganizeError, match="own records"):
+        library.organize(state_dir=library.root / "state")
+    library.add("Season 1/S01E01.mkv")
+    with pytest.raises(OrganizeError, match="folder above it"):
+        library.organize()
+
+
+def test_changed_run_record_is_refused(library: Library) -> None:
+    library.add("Beta Movie (1999).mkv")
+    assert library.organize() == 0
+    record = next((library.state / "runs").glob("*/run.json"))
+    body = json.loads(record.read_text(encoding="utf-8"))
+    body["groups"][0]["files"][0]["from"] = "elsewhere.mkv"
+    record.write_text(json.dumps(body), encoding="utf-8")
+    with pytest.raises(OrganizeError, match="saved moves were changed"):
+        library.undo()
+
+
+def test_long_titles_are_shortened(
+    library: Library, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(CATALOG, "Long Show", (7, "2001-01-01", [(1, 1, "word " * 60)]))
+    library.add("Long.Show.S01E01.mkv")
+    assert library.organize() == 0
+    (path,) = library.files()
+    assert len(str(library.root / path)) <= organize_plan.MAX_FULL_PATH
+    assert path.startswith("Shows/Long Show (2001)/Season 01/Long Show (2001) S01E01")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs names Windows does not allow")
+def test_names_the_engine_cannot_address_stay_put(library: Library) -> None:
+    decomposed = unicodedata.normalize("NFD", "Amélie (2001).mkv")
+    library.add("back\\slash (2001).mkv", decomposed)
+    before = library.files()
+    assert library.organize() == 0
+    after = library.files()
+    assert "back\\slash (2001).mkv" in after
+    # macOS treats both spellings of an accent as one name, so there it can move.
+    assert decomposed in after or after != before
+
+
+def test_links_are_not_followed(library: Library, tmp_path: Path) -> None:
+    outside = tmp_path / "outside.mkv"
+    outside.write_bytes(b"x")
+    try:
+        (library.root / "Beta Movie (1999).mkv").symlink_to(outside)
+        (tmp_path / "link").symlink_to(library.root, target_is_directory=True)
+    except OSError:
+        pytest.skip("links are not available here")
+    assert library.organize() == 0
+    assert (library.root / "Beta Movie (1999).mkv").is_symlink()
+    with pytest.raises(OrganizeError, match="is a link"):
+        organize(str(tmp_path / "link"), state_dir=library.state)
+
+
+def test_command_line(
+    library: Library,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    library.add("Beta Movie (1999).mkv")
+    monkeypatch.setenv("JMO_STATE_DIR", str(library.state))
+    assert main(["organize", f'{library.root}"', "--offline", "--yes"]) == 0
+    assert library.files() == {"Movies/Beta Movie (1999)/Beta Movie (1999).mkv"}
+    assert main(["undo", "--yes"]) == 0
+    assert library.files() == {"Beta Movie (1999).mkv"}
+    assert main(["organize", str(library.root / "nope")]) == 2
+    assert "Couldn't do that" in capsys.readouterr().err
+
+    answers = iter([f"'{library.root}'", "y"])
+    assert run_simple_start(lambda _: next(answers)) == 0
+    assert library.files() == {"Movies/Beta Movie (1999)/Beta Movie (1999).mkv"}
+    assert run_simple_start(lambda _: "") == 0
+
+
+def test_not_a_terminal_never_moves_without_yes(
+    library: Library,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    library.add("Beta Movie (1999).mkv")
+    monkeypatch.setattr("sys.stdin", open(os.devnull, encoding="utf-8"))
+    assert library.organize(assume_yes=False) == 0
+    assert "Add --yes" in capsys.readouterr().out
+    assert library.files() == {"Beta Movie (1999).mkv"}
+
+
+def test_default_state_dir_per_system(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv("JMO_STATE_DIR", raising=False)
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    state = organize_run.default_state_dir()
+    assert state.name.casefold() == "jmo"
+
+
+def test_bare_command_asks_for_a_folder(monkeypatch: pytest.MonkeyPatch) -> None:
+    from jellyfin_show_organizer import entrypoint
+
+    monkeypatch.setattr(entrypoint, "run_simple_start", lambda: 17)
+    assert main([]) == 17
+
+
+def test_bare_episode_numbers_in_season_folders(library: Library) -> None:
+    library.add(
+        "Omega Show/Season 2/05 - 13 Stitches.mkv",
+        "24/Season 2/24 - 06.mkv",
+        "Omega Show/Season 2/Omega Show - 130.mkv",
+    )
+    assert library.organize() == 0
+    assert library.files() == {
+        "Shows/Omega Show/Season 02/Omega Show S02E05 - 13 Stitches.mkv",
+        "Shows/24/Season 02/24 S02E06.mkv",
+        # Not certain, so not moved.
+        "Omega Show/Season 2/Omega Show - 130.mkv",
+    }
+    assert library.organize(offline=True) == 0
+    assert (
+        "Shows/Omega Show/Season 02/Omega Show S02E05 - 13 Stitches.mkv"
+        in library.files()
+    )
+
+
+def test_numbering_that_cannot_be_resolved_stays(library: Library) -> None:
+    library.add("[Group] Omega Show - 012 [1080p].mkv", "Alpha.Show.S01E01-E09.mkv")
+    before = library.files()
+    assert library.organize() == 0
+    assert "[Group] Omega Show - 012 [1080p].mkv" in library.files()
+    assert library.undo() == 0
+    assert library.files() == before
+
+
+def test_a_shorter_provider_title_is_not_accepted(
+    library: Library, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Seen with a real catalog: the search for a remake returned the original.
+    library.add("Alpha.Show.A.New.Journey.S01E01.mkv")
+    assert library.organize() == 0
+    assert library.files() == {
+        "Shows/Alpha Show A New Journey/Season 01/Alpha Show A New Journey S01E01.mkv"
+    }
+
+
+def test_lost_punctuation_still_finds_the_show(
+    library: Library, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    show = "Omega's A.B.C.D."
+    monkeypatch.setitem(CATALOG, show, (8, "2003-01-01", [(1, 1, "First")]))
+
+    def getter(url: str, params: Mapping[str, str] | None = None) -> object:
+        if "search" in url:
+            wanted = (params or {})["q"].casefold().replace(".", "").replace("'", "")
+            return (
+                fake_getter(url, {"q": show})
+                if "omegas abcd".startswith(wanted)
+                else []
+            )
+        return fake_getter(url, params)
+
+    library.add("Omegas.A.B.C.D.S01E01.mkv")
+    assert library.organize(getter=getter) == 0
+    assert library.files() == {
+        "Shows/Omega's A.B.C.D. (2003)/Season 01/"
+        "Omega's A.B.C.D. (2003) S01E01 - First.mkv"
+    }
+
+
+def test_outage_does_not_rename_organized_episodes(library: Library) -> None:
+    library.add("Alpha.Show.S02E02.mkv")
+    assert library.organize() == 0
+    after = library.files()
+    assert library.organize(offline=True, state_dir=library.state / "fresh") == 0
+    assert library.files() == after
+
+
+def test_seasons_numbered_by_year_are_pointed_out(
+    library: Library,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setitem(
+        CATALOG, "Year Show", (9, "1999-01-01", [(1999, 1, "First"), (1999, 2, "Next")])
+    )
+    library.add("Year.Show.S1999E01.mkv")
+    assert library.organize() == 0
+    assert library.files() == {
+        "Shows/Year Show (1999)/Season 1999/Year Show (1999) S1999E01 - First.mkv"
+    }
+    assert "numbered by year" in capsys.readouterr().out
+
+
+def test_no_answer_explains_the_yes_option(
+    library: Library, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Windows calls an empty input a terminal, so the question gets no answer.
+    def nobody(prompt: str) -> str:
+        raise EOFError
+
+    library.add("Beta Movie (1999).mkv")
+    assert library.organize(assume_yes=False, input_fn=nobody) == 0
+    assert "Add --yes" in capsys.readouterr().out
+    assert library.files() == {"Beta Movie (1999).mkv"}
+    assert library.organize() == 0
+    assert run_undo(state_dir=library.state, input_fn=nobody) == 0
+    assert "Add --yes" in capsys.readouterr().out
+    assert library.files() == {"Movies/Beta Movie (1999)/Beta Movie (1999).mkv"}
