@@ -9,6 +9,14 @@ All notable public changes will be documented in this file. The project follows 
   files with the same journaled, no-overwrite engine as `jmo apply`. Unclear
   files stay in place with a reason and never block the rest. `jmo undo` puts
   everything back. See `docs/organize.md`.
+- `jmo organize` lists videos that are still packed in RAR archives, which
+  Jellyfin can't show, instead of passing over them silently.
+- `jmo organize` leaves files alone that qBittorrent still uses. Add
+  `--move-torrents` to move them anyway, or `--skip PATH` to leave out others.
+- `jmo organize` keeps the numbers and titles of episodes that are already
+  organized, moves them together when their show folder is renamed, turns the
+  `~003A` spelling from `jmo apply` into readable names, no longer renames a
+  movie only to add its ID, and leaves half episodes such as `S01E03b` alone.
 - Running `jmo` with no arguments now asks for a folder and organizes it. The
   guided setup for the reviewed workflow is still available as `jmo wizard`.
 - Added `jmo jellyfin-refresh`, which asks your Jellyfin server to rescan its

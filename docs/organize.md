@@ -17,6 +17,8 @@ and paste the folder when it asks.
 | `--to FOLDER` | Put the library in another folder on the same drive |
 | `--yes` | Move without asking, for scheduled runs |
 | `--offline` | Don't look shows up online |
+| `--skip PATH` | Leave a file or folder alone; can be repeated |
+| `--move-torrents` | Also move files that qBittorrent still uses |
 | `--state-dir FOLDER` | Keep lookups and undo records somewhere else |
 
 ## Where files go
@@ -68,6 +70,20 @@ If there are two copies of the same episode or version, the better one is moved
 and the other is left where it is. A file that is already organized is never
 replaced.
 
+A file that is already organized keeps its episode number and title. If its show
+folder is renamed, it goes along. Folder names written by older versions, such as
+`Example~003A The Show`, are cleaned up to `Example - The Show`.
+
+**Half episodes**, such as `S01E03b`, stay in place, because Jellyfin has no
+number for them.
+
+## Torrents
+
+Files that belong to a torrent in qBittorrent stay where they are, so moving
+them doesn't stop the torrent. JMO reads qBittorrent's own list of torrents and
+never changes it. Remove a torrent from qBittorrent and run `jmo organize` again
+to sort its files. For another torrent program, use `--skip`.
+
 ## Undo
 
 ```text
@@ -84,6 +100,8 @@ carry on, or use `jmo undo` to go back.
 - Move files between drives. Use a `--to` folder on the same drive.
 - Work on a network share that can't guarantee a move won't overwrite a file.
   Run JMO on the machine that holds the files instead.
+- Unpack RAR archives. A video that is still packed is listed, so you can
+  extract it and run the command again.
 - Sort DVD or Blu-ray folders (`VIDEO_TS`, `BDMV`) or disc images.
 
 Lookups and undo records are kept in `%LOCALAPPDATA%\JMO` on Windows,

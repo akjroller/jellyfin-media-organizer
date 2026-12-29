@@ -19,6 +19,7 @@ from jellyfin_show_organizer import (
 from jellyfin_show_organizer.entrypoint import main
 from jellyfin_show_organizer.organize_cli import organize, run_simple_start, run_undo
 from jellyfin_show_organizer.organize_plan import OrganizeError
+from jellyfin_show_organizer.torrents import TorrentFiles
 
 pytestmark = pytest.mark.local
 
@@ -87,6 +88,11 @@ class Library:
 
     def undo(self) -> int:
         return run_undo(assume_yes=True, state_dir=self.state)
+
+
+@pytest.fixture(autouse=True)
+def no_real_torrents(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(organize_cli, "files_in_use", TorrentFiles)
 
 
 @pytest.fixture
@@ -681,3 +687,229 @@ def test_no_answer_explains_the_yes_option(
     assert run_undo(state_dir=library.state, input_fn=nobody) == 0
     assert "Add --yes" in capsys.readouterr().out
     assert library.files() == {"Movies/Beta Movie (1999)/Beta Movie (1999).mkv"}
+
+
+def test_videos_still_packed_in_archives_are_listed(
+    library: Library, capsys: pytest.CaptureFixture[str]
+) -> None:
+    files = {
+        "Beta.Movie.1999.1080p-GRP/beta.rar",
+        "Beta.Movie.1999.1080p-GRP/beta.r00",
+        "Beta.Movie.1999.1080p-GRP/Sample/beta-sample.mkv",
+        "Gamma.Movie.2003.1080p-GRP/gamma.part01.rar",
+        "Gamma.Movie.2003.1080p-GRP/gamma.part02.rar",
+        "Gamma.Movie.2003.1080p-GRP/Subs/gamma.rar",
+        "Gamma.Movie.2003.1080p-GRP/gamma.subs.rar",
+    }
+    library.add(*files, "Delta.Movie.2004-GRP/delta.rar")
+    library.add("Delta.Movie.2004-GRP/Delta.Movie.2004.mkv")
+    assert library.organize() == 0
+    output = capsys.readouterr().out
+    assert output.count("still packed") == 2
+    assert "beta.rar: it's still packed" in output
+    assert "gamma.part01.rar: it's still packed" in output
+    assert files | {"Delta.Movie.2004-GRP/delta.rar"} <= library.files()
+    assert "Movies/Delta Movie (2004)/Delta Movie (2004).mkv" in library.files()
+
+
+def test_organized_episodes_follow_their_renamed_show_folder(
+    library: Library,
+) -> None:
+    old = "Shows/Alpha~003A Show (2015)/Season 01/Alpha~003A Show (2015)"
+    new = "Shows/Alpha - Show (2015)/Season 01/Alpha - Show (2015)"
+    library.add(
+        f"{old} S01E01 - My Own Title.mkv",
+        f"{old} S01E07 - Not in the Catalog~003F.mkv",
+        f"{old} S01E08 - 20,000 Things.mkv",
+        f"{old} S01E09-E10 - Two + Parts.mkv",
+    )
+    assert library.organize() == 0
+    assert library.files() == {
+        f"{new} S01E01 - My Own Title.mkv",
+        f"{new} S01E07 - Not in the Catalog.mkv",
+        f"{new} S01E08 - 20,000 Things.mkv",
+        f"{new} S01E09-E10 - Two + Parts.mkv",
+    }
+    after = library.files()
+    assert library.organize() == 0
+    assert library.files() == after
+
+
+def test_organized_episodes_stay_as_they_are(library: Library) -> None:
+    show = "Shows/Alpha Show (2015)/Season 01/Alpha Show (2015)"
+    files = {
+        f"{show} S01E01 - Another Title~003F.mkv",
+        f"{show} S01E02 - Pilot.mkv",
+        f"{show} S01E40 - Extra Number.mkv",
+    }
+    library.add(*files)
+    assert library.organize() == 0
+    assert library.files() == files
+
+
+def test_organized_copy_wins_over_a_release_of_the_same_show(
+    library: Library, capsys: pytest.CaptureFixture[str]
+) -> None:
+    release = "Shows/Alpha.Show.S01E01.2160p-GRP/Alpha.Show.S01E01.2160p-GRP.mkv"
+    library.add("Shows/alpha show/Season 01/alpha show S01E01 - Pilot.mkv", release)
+    assert library.organize() == 0
+    assert "another copy of Alpha Show (2015) S01E01 is kept" in capsys.readouterr().out
+    assert library.files() == {
+        "Shows/Alpha Show (2015)/Season 01/Alpha Show (2015) S01E01 - Pilot.mkv",
+        release,
+    }
+
+
+def test_half_episodes_stay_in_place(
+    library: Library, capsys: pytest.CaptureFixture[str]
+) -> None:
+    files = {
+        "Alpha.Show.S01E01a.mkv",
+        "Alpha.Show.S01E01b.mkv",
+        "Other Show [season 01][episod 20b] - Name.avi",
+    }
+    library.add(*files)
+    assert library.organize() == 0
+    assert library.files() == files
+    assert "only part of an episode (20b)" in capsys.readouterr().out
+
+
+def test_movie_is_not_renamed_only_for_its_id(library: Library) -> None:
+    kept = {
+        "Movies/Beta-Movie (1999) [tmdbid-12]/Beta-Movie (1999).mkv",
+        "Movies/Beta-Movie (1999) [tmdbid-12]/Beta-Movie (1999).en.srt",
+    }
+    library.add(*kept, "Gamma.2001.720p-GRP/Gamma.2001.720p-GRP.mkv")
+    library.add("Gamma.2001.720p-GRP/Gamma.2001.720p-GRP.mkv.nfo")
+    assert library.organize() == 0
+    assert library.files() == kept | {
+        "Movies/Gamma (2001)/Gamma (2001).mkv",
+        "Movies/Gamma (2001)/Gamma (2001).nfo",
+    }
+
+
+def test_movie_release_among_the_shows_goes_to_movies(library: Library) -> None:
+    name = "Beta Movie 1999 BluRay 1080p-GRP"
+    library.add(f"Shows/{name}/{name}.mkv", "Shows/Alpha Show/Season 1/02.mkv")
+    assert library.organize() == 0
+    assert "Movies/Beta Movie (1999)/Beta Movie (1999).mkv" in library.files()
+
+
+def test_release_year_is_not_an_episode_title(library: Library) -> None:
+    library.add("Unknown Show S00E01 2009 1080p BluRay-GRP.mkv")
+    assert library.organize() == 0
+    assert library.files() == {"Shows/Unknown Show/Season 00/Unknown Show S00E01.mkv"}
+
+
+def test_files_in_a_torrent_stay_in_place(
+    library: Library,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    shared = {"Beta.Movie.1999.1080p-GRP/b.mkv", "Beta.Movie.1999.1080p-GRP/b.srt"}
+    library.add(*shared, "Gamma Movie (2003).mkv")
+    paths = frozenset(library.root / path for path in shared)
+    monkeypatch.setattr(organize_cli, "files_in_use", lambda: TorrentFiles(paths, 1))
+    assert library.organize() == 0
+    output = capsys.readouterr().out
+    assert "b.mkv: qBittorrent still uses it for a torrent" in output
+    assert "couldn't read part of qBittorrent's list" in output
+    gamma = "Movies/Gamma Movie (2003)/Gamma Movie (2003).mkv"
+    assert library.files() == shared | {gamma}
+    assert library.organize(move_torrents=True) == 0
+    assert "Movies/Beta Movie (1999)/Beta Movie (1999).mkv" in library.files()
+
+
+def test_skipped_paths_stay_in_place(library: Library) -> None:
+    library.add("Keep/Beta Movie (1999).mkv", "Gamma Movie (2003).mkv")
+    everything = library.files()
+    absolute = str(library.root / "Gamma Movie (2003).mkv")
+    assert library.organize(skip=["Keep", absolute]) == 0
+    assert library.files() == everything
+    with pytest.raises(OrganizeError, match="--skip path"):
+        library.organize(skip=["Missing"])
+
+
+def test_a_different_title_is_never_replaced(
+    library: Library, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library.add(
+        "Alpha.Show.S01E01.Some.Other.Story.720p.mkv",
+        "Alpha Show S02 [1080p]/Alpha Show Ep 01 'Return' [1080p].mkv",
+    )
+    assert library.organize() == 0
+    assert "has another title for this number" in capsys.readouterr().out
+    show = "Shows/Alpha Show (2015)"
+    assert library.files() == {
+        f"{show}/Season 01/Alpha Show (2015) S01E01 - Some Other Story.mkv",
+        f"{show}/Season 02/Alpha Show (2015) S02E01 - Return.mkv",
+    }
+
+
+def test_number_can_be_an_episode_title(library: Library) -> None:
+    library.add("Unknown Show s01e14 - 11001001 DVD x264-GRP.mkv")
+    assert library.organize() == 0
+    assert library.files() == {
+        "Shows/Unknown Show/Season 01/Unknown Show S01E14 - 11001001.mkv"
+    }
+
+
+def test_release_words_are_not_an_episode_title(library: Library) -> None:
+    library.add(
+        "Alpha.Show.S01E01.English.Dub.CR.WEB-DL.1080p.mkv",
+        "Alpha Show - S01E02 - BD 1080p.mkv",
+        "Unknown Show S01E03 Dual Audio AMZN WEB-DL.mkv",
+    )
+    assert library.organize() == 0
+    show = "Shows/Alpha Show (2015)/Season 01/Alpha Show (2015)"
+    assert library.files() == {
+        f"{show} S01E01 - Pilot.mkv",
+        f"{show} S01E02 - Second.mkv",
+        "Shows/Unknown Show/Season 01/Unknown Show S01E03.mkv",
+    }
+
+
+def test_double_episode_does_not_join_one_of_its_halves(
+    library: Library, capsys: pytest.CaptureFixture[str]
+) -> None:
+    kept = {
+        "Shows/Unknown Show/Season 01/Unknown Show S01E01 - Pilot.mkv",
+        "Shows/Unknown.Show.S01E01-E02.720p-GRP/Unknown.Show.S01E01-E02.720p-GRP.mkv",
+    }
+    library.add(*kept)
+    assert library.organize() == 0
+    assert library.files() == kept
+    assert "part of it is already there as Unknown Show" in capsys.readouterr().out
+
+
+def test_different_title_under_a_taken_number_is_explained(
+    library: Library, capsys: pytest.CaptureFixture[str]
+) -> None:
+    kept = {
+        "Shows/Alpha Show (2015)/Season 01/Alpha Show (2015) S01E01 - Pilot.mkv",
+        "Shows/New/Alpha.Show.S01E01.Some.Other.Story.720p.mkv",
+    }
+    library.add(*kept)
+    assert library.organize() == 0
+    assert library.files() == kept
+    assert "already another file, with a different title" in capsys.readouterr().out
+
+
+def test_archives_of_extracted_videos_are_not_called_packed(
+    library: Library, capsys: pytest.CaptureFixture[str]
+) -> None:
+    show, movie = "Alpha.Show.S01E01.720p-GRP", "Beta.Movie.1999.1080p-GRP"
+    library.add(
+        f"{show}/alpha.show.101.rar",
+        f"{show}/Alpha.Show.S01E01.720p-GRP.mkv",
+        f"{movie}/beta.rar",
+        f"{movie}/Beta.Movie.1999.1080p-GRP.mkv",
+        "Alpha.Show.S01E02.720p-GRP/alpha.show.102.rar",
+    )
+    assert library.organize() == 0
+    capsys.readouterr()
+    assert library.organize() == 0
+    output = capsys.readouterr().out
+    assert "alpha.show.101.rar: its video is already extracted" in output
+    assert "beta.rar: its video is already extracted" in output
+    assert "alpha.show.102.rar: it's still packed" in output
