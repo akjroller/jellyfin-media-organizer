@@ -61,6 +61,7 @@ from .providers import MetadataProvider, ProviderEpisode, ProviderShow
 from .release_quality import parse_release_quality
 from .show_resolver import ShowResolution, resolve_show_group_with_provider
 from .sidecars import SUBTITLE_EXTENSIONS, is_show_level_file
+from .torrents import IN_TORRENT
 
 MOVIES = "movies"
 SHOWS = "shows"
@@ -195,6 +196,7 @@ class FolderScan:
     others: tuple[MediaFile, ...]
     skipped: tuple[tuple[str, str], ...]
     packed: tuple[str, ...] = ()
+    in_torrents: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -322,6 +324,7 @@ def scan_folder(root: Path, keep: Mapping[str, str] | None = None) -> FolderScan
     others: list[MediaFile] = []
     skipped: list[tuple[str, str]] = []
     archives: list[str] = []
+    in_torrents: list[str] = []
 
     def walk(directory: Path, relative: str) -> None:
         try:
@@ -353,6 +356,8 @@ def scan_folder(root: Path, keep: Mapping[str, str] | None = None) -> FolderScan
                 if kept is not None:
                     if is_video or entry.is_dir(follow_symlinks=False):
                         skipped.append((path, kept))
+                    if is_video and kept == IN_TORRENT and not is_sample(path):
+                        in_torrents.append(path)
                     continue
                 if entry.is_dir(follow_symlinks=False):
                     if (
@@ -393,7 +398,13 @@ def scan_folder(root: Path, keep: Mapping[str, str] | None = None) -> FolderScan
                 videos.append(item)
 
     walk(root, "")
-    return FolderScan(tuple(videos), tuple(others), tuple(skipped), tuple(archives))
+    return FolderScan(
+        videos=tuple(videos),
+        others=tuple(others),
+        skipped=tuple(skipped),
+        packed=tuple(archives),
+        in_torrents=tuple(in_torrents),
+    )
 
 
 # --------------------------------------------------------------------------
@@ -1598,6 +1609,42 @@ class _Planner:
             movies.append(_Movie(video, prefix, named[0], named[1]))
         return movies, episodes, extras
 
+    def _leave_spares(
+        self, episodes: list[_Episode], in_torrents: Iterable[str]
+    ) -> list[_Episode]:
+        """Drop spare copies that sit beside a copy that a torrent uses.
+
+        Moving only the spare would split one episode off from its show.
+        """
+
+        def key(folder: str, title: str, parse: ParseResult) -> tuple[object, ...]:
+            numbers = parse.episodes or parse.absolute_episodes
+            if not numbers and parse.absolute_episode is not None:
+                numbers = (parse.absolute_episode,)
+            return folder, name_key(title), parse.season, numbers
+
+        staying: dict[tuple[object, ...], str] = {}
+        for path in in_torrents:
+            video = MediaFile(path, 0, 0, 0)
+            info = _read_folders(video)
+            parse, _ = _episode_parse(video, info)
+            title = _show_title(video, info, parse, self.latest_year)
+            if title is not None:
+                staying[key(video.folder, title[0], parse)] = video.pure.name
+        moving: list[_Episode] = []
+        for episode in episodes:
+            own = key(episode.file.folder, episode.title, episode.parse)
+            if own[-1] and own in staying and not episode.organized:
+                self.left.append(
+                    LeftAlone(
+                        episode.file.path,
+                        f"it's another copy of {staying[own]}, which stays in place",
+                    )
+                )
+            else:
+                moving.append(episode)
+        return moving
+
     def _add_episode(
         self,
         episodes: list[_Episode],
@@ -1840,6 +1887,7 @@ class _Planner:
             )
         self.left.extend(LeftAlone(path, reason) for path, reason in scan.skipped)
         movies, episodes, extras = self._sort_videos(scan)
+        episodes = self._leave_spares(episodes, scan.in_torrents)
         placements, left = _place_movies(movies)
         self.left.extend(left)
         shows = _ShowPlanner(self.provider, self.progress)

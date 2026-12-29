@@ -35,7 +35,7 @@ from .planner import http_json_getter
 from .provider_aliases import TvmazeAliasProviderAdapter
 from .providers import AutoProviderAdapter, MetadataProvider, TmdbProviderAdapter
 from .tmdb_cache import TmdbCatalogCache, tmdb_http_getter
-from .torrents import files_in_use
+from .torrents import IN_TORRENT, files_in_use
 from .tvmaze_cache import JsonGetter, TvmazeCatalogCache
 
 ORGANIZE_FAILED_EXIT = 2
@@ -116,9 +116,7 @@ def _files_to_keep(
     keep: dict[Path, str] = {}
     if not move_torrents:
         torrents = files_in_use()
-        keep.update(
-            dict.fromkeys(torrents.paths, "qBittorrent still uses it for a torrent")
-        )
+        keep.update(dict.fromkeys(torrents.paths, IN_TORRENT))
         if torrents.unreadable:
             print(
                 "Warning: couldn't read part of qBittorrent's list, so files it still "
