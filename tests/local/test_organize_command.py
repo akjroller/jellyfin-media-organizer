@@ -913,3 +913,48 @@ def test_archives_of_extracted_videos_are_not_called_packed(
     assert "alpha.show.101.rar: its video is already extracted" in output
     assert "beta.rar: its video is already extracted" in output
     assert "alpha.show.102.rar: it's still packed" in output
+
+
+def test_sub_series_joins_the_show_its_episodes_belong_to(
+    library: Library, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    titles = ["First Steps", "The Long Road", "Night Falls", "Last Light"]
+    titles.append("A Shocking New Start")
+    episodes = [(1, 1, "Pilot Story")] + [
+        (7, number, title) for number, title in enumerate(titles, start=1)
+    ]
+    monkeypatch.setitem(CATALOG, "Gamma", (9, "1997-04-01", episodes))
+    names = [*titles[:4], "Shocking Start"]
+    for number, title in enumerate(names, start=1):
+        library.add(f"Gamma New Travels S01E{number:02d} {title} 480p WEB-DL-GRP.mkv")
+    library.add("Shows/Gamma (1997)/Season 07/Gamma (1997) S07E02 - The Long Road.mkv")
+    tidy = (
+        "Shows/Gamma New Travels/Season 01/Gamma New Travels S01E01 - First Steps.mkv"
+    )
+    library.add(tidy)
+    assert library.organize() == 0
+    show = "Shows/Gamma (1997)/Season 07/Gamma (1997)"
+    assert library.files() == {
+        f"{show} S07E01 - First Steps.mkv",
+        f"{show} S07E02 - The Long Road.mkv",
+        f"{show} S07E03 - Night Falls.mkv",
+        f"{show} S07E04 - Last Light.mkv",
+        f"{show} S07E05 - A Shocking New Start.mkv",
+        "Gamma New Travels S01E02 The Long Road 480p WEB-DL-GRP.mkv",
+        tidy,
+    }
+
+
+def test_sub_series_with_other_titles_stays_its_own_show(
+    library: Library, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(CATALOG, "Gamma", (9, "1997-04-01", [(1, 1, "Pilot Story")]))
+    for number, title in enumerate(["Red Door", "Blue Door", "Green Door"], start=1):
+        library.add(f"Gamma New Travels S01E{number:02d} {title} 480p WEB-DL-GRP.mkv")
+    assert library.organize() == 0
+    folder = "Shows/Gamma New Travels/Season 01/Gamma New Travels"
+    assert library.files() == {
+        f"{folder} S01E01 - Red Door.mkv",
+        f"{folder} S01E02 - Blue Door.mkv",
+        f"{folder} S01E03 - Green Door.mkv",
+    }

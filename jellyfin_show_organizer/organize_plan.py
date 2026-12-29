@@ -57,7 +57,7 @@ from .models import (
 from .overrides import load_overrides
 from .paths import is_link
 from .planner import _plan_resolved_group
-from .providers import MetadataProvider
+from .providers import MetadataProvider, ProviderEpisode, ProviderShow
 from .release_quality import parse_release_quality
 from .show_resolver import ShowResolution, resolve_show_group_with_provider
 from .sidecars import SUBTITLE_EXTENSIONS, is_show_level_file
@@ -950,9 +950,128 @@ class _ShowPlanner:
             for episode, source in zip(group, sources, strict=True)
         }
 
+    def _parent_show(
+        self, group: list[_Episode], title: str
+    ) -> tuple[ProviderShow, dict[str, ProviderEpisode]] | None:
+        """The longer show a sub-series belongs to, going by episode titles.
+
+        "Pokemon Master Journeys" is one season of "Pokémon". The first words must
+        name the show, and nearly all episode titles must be found in it.
+        """
+
+        titled = {
+            episode.file.path: own
+            for episode in group
+            if (own := _episode_title(episode.parse)) and " " in own
+        }
+        words = title.split()
+        if len(set(titled.values())) < 3:
+            return None
+        for size in range(len(words) - 1, 0, -1):
+            start = _compact(" ".join(words[:size]))
+            shows = {
+                show.identity.key: show
+                for show in self.provider.search_shows(" ".join(words[:size])).shows
+                if _compact(show.title) == start
+            }
+            if len(shows) != 1:
+                continue
+            (show,) = shows.values()
+            catalog = [
+                episode
+                for episode in self.provider.episode_catalog(show.identity).episodes
+                if episode.number
+            ]
+            by_title: dict[str, list[ProviderEpisode]] = defaultdict(list)
+            for entry in catalog:
+                by_title[_compact(entry.title)].append(entry)
+            found = {
+                path: by_title[_compact(own)][0]
+                for path, own in titled.items()
+                if len(by_title[_compact(own)]) == 1
+            }
+            if len(found) >= 3 and len(found) >= 0.8 * len(group):
+                self._add_near_titles(group, titled, catalog, found)
+                return show, found
+        return None
+
+    @staticmethod
+    def _add_near_titles(
+        group: list[_Episode],
+        titled: Mapping[str, str],
+        catalog: Iterable[ProviderEpisode],
+        found: dict[str, ProviderEpisode],
+    ) -> None:
+        """Place a slightly different title where its neighbours' numbers point."""
+
+        shifts: dict[int | None, set[tuple[int, int]]] = defaultdict(set)
+        for episode in group:
+            match = found.get(episode.file.path)
+            if match is not None and match.number and episode.parse.episodes:
+                shifts[episode.parse.season].add(
+                    (match.season, match.number - episode.parse.episodes[0])
+                )
+        numbered = {(entry.season, entry.number): entry for entry in catalog}
+        for episode in group:
+            path, shift = episode.file.path, shifts[episode.parse.season]
+            if path in found or path not in titled or len(shift) != 1:
+                continue
+            if len(episode.parse.episodes) != 1:
+                continue
+            ((season, offset),) = shift
+            entry = numbered.get((season, episode.parse.episodes[0] + offset))
+            if entry is not None and not _titles_differ(titled[path], entry.title):
+                found[path] = entry
+
+    def _renumbered(
+        self,
+        group: list[_Episode],
+        parent: tuple[ProviderShow, dict[str, ProviderEpisode]],
+    ) -> list[_Episode]:
+        """The group with its parent show's numbers; other files stay in place."""
+
+        show, found = parent
+        kept: list[_Episode] = []
+        for episode in group:
+            entry = found.get(episode.file.path)
+            if entry is None or entry.number is None:
+                self.left.append(
+                    LeftAlone(
+                        episode.file.path,
+                        f"couldn't tell which episode of {show.title} this is",
+                    )
+                )
+                continue
+            parse = replace(
+                episode.parse,
+                season=entry.season,
+                episodes=(entry.number,),
+                absolute_episode=None,
+                absolute_episodes=(),
+                title_hint=entry.title,
+            )
+            kept.append(
+                replace(
+                    episode,
+                    title=show.title,
+                    year=show.year,
+                    parse=parse,
+                    strong=True,
+                    show_folder=None,
+                )
+            )
+        return kept
+
     def _place_show(self, group: list[_Episode]) -> None:
         title, year = group[0].title, next((e.year for e in group if e.year), None)
         show, records = self._records(group, title, year)
+        loose = [episode for episode in group if not episode.organized]
+        if show is None and (parent := self._parent_show(loose, title)) is not None:
+            if organized := [episode for episode in group if episode.organized]:
+                self._place_show(organized)
+            title, year = parent[0].title, parent[0].year
+            group = self._renumbered(loose, parent)
+            show, records = self._records(group, title, year)
         name = f"{show.title if show else title}"
         show_year = show.year if show is not None and show.year is not None else year
         if show_year is not None and f"({show_year})" not in name:
