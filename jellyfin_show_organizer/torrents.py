@@ -12,6 +12,8 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+IN_TORRENT = "qBittorrent still uses it for a torrent"
+
 _MAX_STATE_FILE = 64 * 1024 * 1024
 _MAX_DEPTH = 64
 

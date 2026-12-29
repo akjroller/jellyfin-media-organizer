@@ -19,6 +19,8 @@ All notable public changes will be documented in this file. The project follows 
   movie only to add its ID, and leaves half episodes such as `S01E03b` alone.
 - `jmo organize` recognizes a sub-series by its episode titles and files it under
   its show, for example `Pokemon Master Journeys` as season 24 of `Pokémon`.
+- `jmo organize` leaves a spare copy of an episode beside a copy that a torrent
+  still uses, instead of moving the spare into a folder of its own.
 - Running `jmo` with no arguments now asks for a folder and organizes it. The
   guided setup for the reviewed workflow is still available as `jmo wizard`.
 - Added `jmo jellyfin-refresh`, which asks your Jellyfin server to rescan its

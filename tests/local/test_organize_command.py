@@ -820,6 +820,35 @@ def test_files_in_a_torrent_stay_in_place(
     assert "Movies/Beta Movie (1999)/Beta Movie (1999).mkv" in library.files()
 
 
+def test_spare_copy_beside_a_torrent_file_stays_in_place(
+    library: Library,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    episodes = [(1, number, f"Part {number}") for number in (1, 2, 3)]
+    monkeypatch.setitem(CATALOG, "Vivid - Blue Eye's Song", (9, "2021-04-03", episodes))
+    folder = "Shows/[Group] Vivid - Blue Eye's Song (WEB 1080p) [Dual-Audio]"
+    name = "[Group] Vivid - Blue Eye's Song - {} (WEB 1080p) [3D66B938].mkv"
+    shared = {f"{folder}/{name.format(number)}" for number in ("01v2", "02")}
+    spare, missing = (f"{folder}/{name.format(number)}" for number in ("01", "03"))
+    library.add(*shared, spare, missing)
+    paths = frozenset(library.root / path for path in shared)
+    monkeypatch.setattr(organize_cli, "files_in_use", lambda: TorrentFiles(paths))
+    assert library.organize() == 0
+    assert "which stays in place" in capsys.readouterr().out
+    files = library.files()
+    assert shared | {spare} <= files
+    assert missing not in files
+
+
+def test_skipping_a_spare_copy_still_moves_the_other(library: Library) -> None:
+    library.add("Alpha Show S01E01 720p.mkv", "Alpha Show S01E01 1080p.mkv")
+    assert library.organize(skip=["Alpha Show S01E01 720p.mkv"]) == 0
+    files = library.files()
+    assert "Alpha Show S01E01 720p.mkv" in files
+    assert "Alpha Show S01E01 1080p.mkv" not in files
+
+
 def test_skipped_paths_stay_in_place(library: Library) -> None:
     library.add("Keep/Beta Movie (1999).mkv", "Gamma Movie (2003).mkv")
     everything = library.files()
