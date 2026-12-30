@@ -181,7 +181,7 @@ _ESCAPE = re.compile(r"~(?:~|(?P<code>00(?:[01][0-9A-F]|2[02AEF]|3[ACEF]|5C|7C))
 # "jmo apply" ends a name it had to shorten with a hash.
 _CUT_NAME = re.compile(r"~h[0-9a-f]{10}$")
 _WINDOWS_RESERVED = re.compile(r"^(?:con|prn|aux|nul|com\d|lpt\d)(?=\.|$)", re.I)
-_MAX_COMPONENT = 180
+MAX_COMPONENT = 180
 
 
 @dataclass(frozen=True, slots=True)
@@ -225,15 +225,28 @@ def path_identity(value: str) -> str:
     return unicodedata.normalize("NFKC", value.replace("\\", "/")).casefold()
 
 
+def shorten(text: str, room: int) -> str:
+    """Cut a name to ``room`` characters, at the end of a word if possible."""
+
+    if len(text) <= room:
+        return text
+    cut = text[:room]
+    if not text[room].isspace() and " " in cut[room // 2 :]:
+        cut = cut.rpartition(" ")[0]
+    return cut.rstrip(" .-+")
+
+
 def safe_name(value: str) -> str:
     """Make a readable name that Windows, macOS, and Linux all accept."""
 
     text = unicodedata.normalize("NFC", value)
     text = re.sub(r"\s*:\s+", " - ", text).replace(":", "-")
     text = text.replace('"', "'")
-    text = re.sub(r"\s*[/\\|]\s*", "-", text)
+    text = re.sub(r"\s+[/\\|]\s*|[/\\|]\s+", " - ", text)
+    text = re.sub(r"[/\\|]", "-", text)
+    text = re.sub(r"(?<=\w)[?*]+(?=\w)", " ", text)
     text = re.sub(r"[<>?*\x00-\x1f]", "", text)
-    text = re.sub(r"\s+", " ", text)[:_MAX_COMPONENT].strip().rstrip(" .")
+    text = shorten(re.sub(r"\s+", " ", text), MAX_COMPONENT).strip().rstrip(" .")
     if _WINDOWS_RESERVED.match(text):
         text = f"_{text}"
     return text or "Unknown"

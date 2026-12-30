@@ -27,6 +27,7 @@ from .inventory import (
     VIDEO_EXTENSIONS,
 )
 from .library_names import (
+    MAX_COMPONENT,
     MovieName,
     clean_title,
     decode_escapes,
@@ -47,6 +48,7 @@ from .library_names import (
     path_identity,
     safe_name,
     season_folder_number,
+    shorten,
     strip_part,
 )
 from .models import (
@@ -870,8 +872,11 @@ def _episode_destination(
 ) -> str:
     show = PurePosixPath(title_folder).name
     stem = f"{show} {_episode_token(season, episodes)}"
-    if episode_title:
-        stem = f"{stem} - {episode_title}"
+    parts = (episode_title or "").split(" + ")
+    while len(parts) > 1 and len(f"{stem} - {' + '.join(parts)}") > MAX_COMPONENT:
+        parts.pop()  # Whole titles read better than half of the last one.
+    if any(character.isalnum() for character in "".join(parts)):
+        stem = f"{stem} - {' + '.join(parts)}"
     return f"{title_folder}/Season {season:02d}/{safe_name(stem)}{extension}"
 
 
@@ -1941,7 +1946,8 @@ class _Planner:
         keep = len(path.stem) - (len(destination) - room)
         if not dash or not tail or keep < len(head):
             return None
-        stem = path.stem[:keep].rstrip(" .-")
+        whole = path.stem[: keep + 1].rpartition(" + ")[0]
+        stem = whole if len(whole) > len(head) else shorten(path.stem, keep)
         return path.with_name(f"{stem}{path.suffix}").as_posix()
 
     def _same_file(self, move: Move) -> bool:

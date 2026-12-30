@@ -762,6 +762,27 @@ def test_codes_in_organized_names_become_readable(library: Library) -> None:
     }
 
 
+def test_awkward_episode_titles_stay_readable(library: Library) -> None:
+    show = "Shows/Unknown Show/Season 01/Unknown Show"
+    long = " + ".join(["The First Part of a Long Story"] * 5)
+    library.add(
+        f"{show} S01E01 - ~003F.mkv",
+        f"{show} S01E02 - Bravery~003FBloodshed.mkv",
+        f"{show} S01E03 - Griffin ~002F Familiar.mkv",
+        f"{show} S01E04-E11 - Tail~003F + {long}.mkv",
+    )
+    assert library.organize(offline=True) == 0
+    files = {path.removeprefix(f"{show} ") for path in library.files()}
+    (cut,) = (name for name in files if name.startswith("S01E04"))
+    assert cut.startswith("S01E04-E11 - Tail + The First Part of a Long Story")
+    assert cut.endswith(" + The First Part of a Long Story.mkv")
+    assert files - {cut} == {
+        "S01E01.mkv",
+        "S01E02 - Bravery Bloodshed.mkv",
+        "S01E03 - Griffin - Familiar.mkv",
+    }
+
+
 def _matroska(title: str, *, late: bool = False) -> bytes:
     def block(name: str, data: bytes) -> bytes:
         return bytes.fromhex(name) + (len(data) | 1 << 56).to_bytes(8, "big") + data
