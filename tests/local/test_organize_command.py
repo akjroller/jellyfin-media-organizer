@@ -991,6 +991,17 @@ def test_skipping_a_spare_copy_still_moves_the_other(library: Library) -> None:
     assert "Alpha Show S01E01 1080p.mkv" not in files
 
 
+def test_skipped_organized_episode_still_counts(library: Library) -> None:
+    tidy = "Shows/Alpha Show (2015)/Season 01/Alpha Show (2015) S01E01 - Pilot.mkv"
+    library.add(tidy, "Alpha.Show.S01E01.1080p.mkv", "Alpha.Show.S01E02.1080p.mkv")
+    assert library.organize(skip=[tidy]) == 0
+    assert library.files() == {
+        tidy,
+        "Alpha.Show.S01E01.1080p.mkv",
+        "Shows/Alpha Show (2015)/Season 01/Alpha Show (2015) S01E02 - Second.mkv",
+    }
+
+
 def test_skipped_paths_stay_in_place(library: Library) -> None:
     library.add("Keep/Beta Movie (1999).mkv", "Gamma Movie (2003).mkv")
     everything = library.files()

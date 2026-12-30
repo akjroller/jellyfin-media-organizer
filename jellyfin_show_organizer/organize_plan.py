@@ -205,6 +205,7 @@ class FolderScan:
     skipped: tuple[tuple[str, str], ...]
     packed: tuple[str, ...] = ()
     in_torrents: tuple[str, ...] = ()
+    kept: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -333,6 +334,7 @@ def scan_folder(root: Path, keep: Mapping[str, str] | None = None) -> FolderScan
     skipped: list[tuple[str, str]] = []
     archives: list[str] = []
     in_torrents: list[str] = []
+    kept_videos: list[str] = []
 
     def walk(directory: Path, relative: str) -> None:
         try:
@@ -364,8 +366,10 @@ def scan_folder(root: Path, keep: Mapping[str, str] | None = None) -> FolderScan
                 if kept is not None:
                     if is_video or entry.is_dir(follow_symlinks=False):
                         skipped.append((path, kept))
-                    if is_video and kept == IN_TORRENT and not is_sample(path):
-                        in_torrents.append(path)
+                    if is_video and not is_sample(path):
+                        kept_videos.append(path)
+                        if kept == IN_TORRENT:
+                            in_torrents.append(path)
                     continue
                 if entry.is_dir(follow_symlinks=False):
                     if (
@@ -412,6 +416,7 @@ def scan_folder(root: Path, keep: Mapping[str, str] | None = None) -> FolderScan
         skipped=tuple(skipped),
         packed=tuple(archives),
         in_torrents=tuple(in_torrents),
+        kept=tuple(kept_videos),
     )
 
 
@@ -544,6 +549,22 @@ def _organized_parse(file: MediaFile, folders: _Folders) -> ParseResult | None:
         absolute_episodes=(),
         title_hint=decode_escapes(title) if title else None,
     )
+
+
+def _taken_episodes(kept: Iterable[str]) -> dict[tuple[str, int, int], str]:
+    """Episodes that an organized file already holds, although it was skipped."""
+
+    taken: dict[tuple[str, int, int], str] = {}
+    for path in kept:
+        video = MediaFile(path, 0, 0, 0)
+        info = _read_folders(video)
+        parse = _organized_parse(video, info)
+        if parse is None or parse.season is None or info.title_folder is None:
+            continue
+        for number in parse.episodes:
+            key = (path_identity(info.title_folder), parse.season, number)
+            taken[key] = video.pure.name
+    return taken
 
 
 def _episode_parse(file: MediaFile, folders: _Folders) -> tuple[ParseResult, bool]:
@@ -897,6 +918,7 @@ class _ShowPlanner:
         self.candidates = defaultdict(list)
         self.winners: list[_Candidate] = []
         self.organized: set[str] = set()
+        self.taken: dict[tuple[str, int, int], str] = {}
 
     def place(self, episodes: list[_Episode]) -> None:
         self.organized = {
@@ -1366,7 +1388,7 @@ class _ShowPlanner:
     def _drop_overlaps(self) -> None:
         """Keep ``S01E01-E02`` from joining a folder that has ``S01E01``."""
 
-        claimed: dict[tuple[str, int, int], str] = {}
+        claimed = dict(self.taken)
         for candidate in sorted(
             self.winners,
             key=lambda c: (not c.episode.organized, len(c.numbers), c.destination),
@@ -2106,6 +2128,7 @@ class _Planner:
         placements, left = _place_movies(movies)
         self.left.extend(left)
         shows = _ShowPlanner(self.provider, self.progress)
+        shows.taken = _taken_episodes(scan.kept)
         shows.place(episodes)
         self.left.extend(shows.left)
         placements.extend(shows.placements)
