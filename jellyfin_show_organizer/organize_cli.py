@@ -193,7 +193,10 @@ def render_plan(plan: OrganizePlan, *, limit: int | None) -> str:
                     else f"  {count} files, such as {example}: {reason}"
                 )
             if len(reasons) > limit:
-                lines.append(f"  ...and {len(reasons) - limit} other reasons")
+                lines.append(
+                    f"  ...and {len(reasons) - limit} other reasons "
+                    "(--full lists every file)"
+                )
     return "\n".join(lines).rstrip()
 
 
@@ -231,6 +234,7 @@ def organize(
     offline: bool = False,
     skip: Iterable[str] = (),
     move_torrents: bool = False,
+    full: bool = False,
     state_dir: Path | None = None,
     getter: JsonGetter = http_json_getter,
     input_fn: Callable[[str], str] | None = None,
@@ -261,7 +265,7 @@ def organize(
         print("No videos found there.")
         return 0
     print()
-    print(render_plan(plan, limit=_EXAMPLES))
+    print(render_plan(plan, limit=None if full else _EXAMPLES))
     if guard.unavailable:
         print(
             "\nCouldn't reach the TV database, so some shows are named from their "
@@ -372,6 +376,7 @@ def _run_organize(args: argparse.Namespace) -> int:
             dry_run=bool(args.dry_run),
             skip=cast(list[str], args.skip),
             move_torrents=bool(args.move_torrents),
+            full=bool(args.full),
             offline=bool(args.offline),
             state_dir=cast(Path | None, args.state_dir),
         )
@@ -420,6 +425,9 @@ def register_organize_commands(subparsers: Any) -> None:
     parser.add_argument("--yes", "-y", action="store_true", help="Move without asking.")
     parser.add_argument(
         "--dry-run", action="store_true", help="Show what would move, then stop."
+    )
+    parser.add_argument(
+        "--full", action="store_true", help="List every file, not just examples."
     )
     parser.add_argument(
         "--offline",

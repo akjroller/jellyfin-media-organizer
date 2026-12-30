@@ -104,6 +104,8 @@ _EXTRA_SUFFIX = re.compile(
     r"deletedscene|extra|featurette|interview|other|scene|short))\d*$",
     re.IGNORECASE,
 )
+# Anime openings and endings without credits, as in "Show - NCOP1".
+_CREDITLESS = re.compile(r"(?<![a-z0-9])nc(?:op|ed)[ ._-]*\d*[a-z]?(?![a-z0-9])", re.I)
 _EXTRA_SUFFIX_FOLDERS = {
     "behindthescenes": "behind the scenes",
     "clip": "clips",
@@ -176,8 +178,10 @@ _SPACED_INITIALS = re.compile(r"(?<!\S)[A-Z](?: [A-Z]){2,}(?!\S)")
 _TRAILING_ARTICLE = re.compile(r"^(?P<rest>.+), (?P<article>The|A|An)$", re.IGNORECASE)
 # Only the characters that destination.py escapes, so "~2020" stays as it is.
 _ESCAPE = re.compile(r"~(?:~|(?P<code>00(?:[01][0-9A-F]|2[02AEF]|3[ACEF]|5C|7C)))")
+# "jmo apply" ends a name it had to shorten with a hash.
+_CUT_NAME = re.compile(r"~h[0-9a-f]{10}$")
 _WINDOWS_RESERVED = re.compile(r"^(?:con|prn|aux|nul|com\d|lpt\d)(?=\.|$)", re.I)
-_MAX_COMPONENT = 180
+MAX_COMPONENT = 180
 
 
 @dataclass(frozen=True, slots=True)
@@ -221,15 +225,28 @@ def path_identity(value: str) -> str:
     return unicodedata.normalize("NFKC", value.replace("\\", "/")).casefold()
 
 
+def shorten(text: str, room: int) -> str:
+    """Cut a name to ``room`` characters, at the end of a word if possible."""
+
+    if len(text) <= room:
+        return text
+    cut = text[:room]
+    if not text[room].isspace() and " " in cut[room // 2 :]:
+        cut = cut.rpartition(" ")[0]
+    return cut.rstrip(" .-+")
+
+
 def safe_name(value: str) -> str:
     """Make a readable name that Windows, macOS, and Linux all accept."""
 
     text = unicodedata.normalize("NFC", value)
     text = re.sub(r"\s*:\s+", " - ", text).replace(":", "-")
     text = text.replace('"', "'")
-    text = re.sub(r"\s*[/\\|]\s*", "-", text)
+    text = re.sub(r"\s+[/\\|]\s*|[/\\|]\s+", " - ", text)
+    text = re.sub(r"[/\\|]", "-", text)
+    text = re.sub(r"(?<=\w)[?*]+(?=\w)", " ", text)
     text = re.sub(r"[<>?*\x00-\x1f]", "", text)
-    text = re.sub(r"\s+", " ", text)[:_MAX_COMPONENT].strip().rstrip(" .")
+    text = shorten(re.sub(r"\s+", " ", text), MAX_COMPONENT).strip().rstrip(" .")
     if _WINDOWS_RESERVED.match(text):
         text = f"_{text}"
     return text or "Unknown"
@@ -291,9 +308,28 @@ def extra_folder(folder: str) -> str | None:
     return _EXTRA_FOLDERS.get(name_key(folder))
 
 
+def is_creditless(stem: str) -> bool:
+    """Whether a file is an opening or ending such as ``Show - NCED1``."""
+
+    match = _CREDITLESS.search(stem)
+    return match is not None and match.start() > 0
+
+
+def has_escapes(stem: str) -> bool:
+    """Whether a name still has codes such as ``~003A``, or was cut short."""
+
+    return _ESCAPE.search(stem) is not None or _CUT_NAME.search(stem) is not None
+
+
+def is_cut_name(stem: str) -> bool:
+    return _CUT_NAME.search(stem) is not None
+
+
 def extra_from_filename(stem: str) -> str | None:
     """Jellyfin extras folder named by a filename ending such as ``-trailer``."""
 
+    if is_creditless(stem):
+        return "extras"
     match = _EXTRA_SUFFIX.search(stem)
     if match is None or match.start() == 0:
         return None
@@ -449,7 +485,9 @@ def parse_movie_name(name: str, *, latest_year: int) -> MovieName:
     if three_d is not None and 0 < three_d.start() < end and (year_match or tags):
         end = three_d.start()
     tail = text[end:]
-    title = clean_title(text[:end])
+    # In "Show (BD 1080p)" the bracket opens before the first known tag.
+    opened = re.sub(r"[\[({][^\])}]*$", "", text[:end])
+    title = clean_title(opened if name_key(opened) else text[:end])
     if year_match is None and not tags:
         title = clean_title(text)
         tail = ""
