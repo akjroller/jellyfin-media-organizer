@@ -738,13 +738,134 @@ def test_organized_episodes_follow_their_renamed_show_folder(
 def test_organized_episodes_stay_as_they_are(library: Library) -> None:
     show = "Shows/Alpha Show (2015)/Season 01/Alpha Show (2015)"
     files = {
-        f"{show} S01E01 - Another Title~003F.mkv",
+        f"{show} S01E01 - Another Title.mkv",
         f"{show} S01E02 - Pilot.mkv",
         f"{show} S01E40 - Extra Number.mkv",
     }
     library.add(*files)
     assert library.organize() == 0
     assert library.files() == files
+
+
+def test_codes_in_organized_names_become_readable(library: Library) -> None:
+    show = "Shows/Alpha Show (2015)/Season 01/Alpha Show (2015)"
+    library.add(
+        f"{show} S01E01 - Fire~002FWater~003A Who~003F.mkv",
+        f"{show} S01E01 - Fire~002FWater~003A Who~003F.en.srt",
+        f"{show} S01E02 - Sec~003~h0123456789.mkv",
+    )
+    assert library.organize() == 0
+    assert library.files() == {
+        f"{show} S01E01 - Fire-Water - Who.mkv",
+        f"{show} S01E01 - Fire-Water - Who.en.srt",
+        f"{show} S01E02 - Second.mkv",
+    }
+
+
+def _matroska(title: str, *, late: bool = False) -> bytes:
+    def block(name: str, data: bytes) -> bytes:
+        return bytes.fromhex(name) + (len(data) | 1 << 56).to_bytes(8, "big") + data
+
+    info = block("1549A966", block("7BA9", title.encode()))
+    if late:  # The title comes after the video, and an index points to it.
+        cluster = block("1F43B675", b"x" * 50)
+        spot = 0
+        for _ in range(2):
+            seek = block("53AB", bytes.fromhex("1549A966"))
+            seek += block("53AC", spot.to_bytes(4, "big"))
+            index = block("114D9B74", block("4DBB", seek))
+            spot = len(index) + len(cluster)
+        info = index + cluster + info
+    return block("1A45DFA3", b"") + block("18538067", info)
+
+
+def test_stored_title_gives_a_missing_episode_number(library: Library) -> None:
+    names = ["Alpha.Show.S02.1080p.WEB-DL-GRP", "[Group] Alpha Show (2015) - S01 [AV1]"]
+    titles = ["Alpha Show S02E01 Return", "Alpha Show (2015) - S01E02 - Second"]
+    for index, (name, title) in enumerate(zip(names, titles, strict=True)):
+        path = library.root / f"{name}/{name}.mkv"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(_matroska(title, late=bool(index)))
+    for name, content in {
+        "Alpha.Show.S01.720p-GRP": _matroska("Alpha Show S02E02 Wrong Season"),
+        "Alpha.Show.S02.480p-GRP": _matroska("Other Show S02E02 Wrong Show"),
+        "Alpha.Show.S02.2160p-GRP": b"\x1a\x45\xdf\xa3\xff broken",
+    }.items():
+        (library.root / f"{name}.mkv").write_bytes(content)
+    assert library.organize() == 0
+    show = "Shows/Alpha Show (2015)/Season"
+    assert library.files() == {
+        f"{show} 02/Alpha Show (2015) S02E01 - Return.mkv",
+        f"{show} 01/Alpha Show (2015) S01E02 - Second.mkv",
+        "Alpha.Show.S01.720p-GRP.mkv",
+        "Alpha.Show.S02.480p-GRP.mkv",
+        "Alpha.Show.S02.2160p-GRP.mkv",
+    }
+
+
+def test_two_part_episodes_are_numbered_by_their_titles(
+    library: Library,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    titles = ["Red Sweater", "Dog of Titans", "Beef!", "Rite of Pillage", "Pipe Down"]
+    titles += ["Homecooked Meal", "Big Storm Part 1", "Big Storm Part 2"]
+    episodes = [(1, number, title) for number, title in enumerate(titles, start=1)]
+    monkeypatch.setitem(CATALOG, "Delta Kid", (9, "2004-01-23", episodes))
+    library.add(
+        "Delta.Kid.S01/Delta Kid - 1x03 - Red Sweater - The Dog of the Titans.mkv",
+        "Delta.Kid.S01/Delta Kid - 1x02 - Rite of Pillage - Beef.mkv",
+        "Delta.Kid.S01/Delta Kid - 1x07 - Home Cooked Meal.mkv",
+        "Delta.Kid.S01/Delta Kid - 1x04 - Pipe Down - Red Sweater.mkv",
+    )
+    assert library.organize(full=True) == 0
+    show = "Shows/Delta Kid (2004)/Season 01/Delta Kid (2004)"
+    assert library.files() == {
+        f"{show} S01E01-E02 - Red Sweater + Dog of Titans.mkv",
+        f"{show} S01E03-E04 - Beef! + Rite of Pillage.mkv",
+        f"{show} S01E06 - Homecooked Meal.mkv",
+        "Delta.Kid.S01/Delta Kid - 1x04 - Pipe Down - Red Sweater.mkv",
+    }
+    assert 'S01E04 of Delta Kid (2004) is "Rite of Pillage"' in capsys.readouterr().out
+
+
+def test_numbered_parts_are_different_titles() -> None:
+    score = organize_plan._title_score
+    assert score("The Big Storm", "Big Storm!") == 1
+    assert score("Big Storm Part 3", "Big Storm Part 1") == 0
+    assert 0.87 < score("Home Cooked Eds", "Homecooked Ed") < 1
+
+
+def test_openings_and_endings_are_extras(library: Library) -> None:
+    release = "[Group] Alpha Show (BD 1080p)/[Group] Alpha Show"
+    show = "Shows/Alpha Show (2015)"
+    tidy = f"{show}/Season 01/Alpha Show (2015) S01E01 - Pilot.mkv"
+    library.add(tidy, f"{release} - NCOP1 (BD).mkv", f"{release} - NCED (BD).mkv")
+    assert library.organize() == 0
+    assert library.files() == {
+        tidy,
+        f"{show}/extras/[Group] Alpha Show - NCOP1 (BD).mkv",
+        f"{show}/extras/[Group] Alpha Show - NCED (BD).mkv",
+    }
+
+
+def test_tv_movie_in_a_show_folder_goes_to_movies(library: Library) -> None:
+    library.add(
+        "Shows/Alpha Show/Alpha Show - Big Trip/Alpha Show - Big Trip [2002].MKV"
+    )
+    assert library.organize() == 0
+    name = "Alpha Show - Big Trip (2002)"
+    assert library.files() == {f"Movies/{name}/{name}.mkv"}
+
+
+def test_show_folder_with_a_longer_name_is_reused(library: Library) -> None:
+    show = "Shows/Alpha Show - The Long Subtitle (2015)"
+    tidy = f"{show}/Season 01/Alpha Show - The Long Subtitle (2015) S01E01 - Pilot.mkv"
+    spare = "Alpha.Show.S01E01.720p-GRP.mkv"
+    library.add(tidy, spare, "Alpha.Show.S01E02.720p-GRP.mkv")
+    assert library.organize() == 0
+    second = "Alpha Show - The Long Subtitle (2015) S01E02 - Second.mkv"
+    assert library.files() == {tidy, spare, f"{show}/Season 01/{second}"}
 
 
 def test_organized_copy_wins_over_a_release_of_the_same_show(

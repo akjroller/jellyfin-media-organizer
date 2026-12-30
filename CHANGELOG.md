@@ -21,6 +21,14 @@ All notable public changes will be documented in this file. The project follows 
   its show, for example `Pokemon Master Journeys` as season 24 of `Pokémon`.
 - `jmo organize` leaves a spare copy of an episode beside a copy that a torrent
   still uses, instead of moving the spare into a folder of its own.
+- `jmo organize` finds more episodes: from the title stored inside an `.mkv` when
+  the name gives only the season, and from the episode titles when a file with two
+  short episodes is numbered differently from the TV database.
+- `jmo organize` puts openings and endings (`NCOP`, `NCED`) in `extras`, moves a TV
+  movie out of its show's folder, reuses a show folder that has a longer name, and
+  turns codes such as `~003A` in organized names into readable text.
+- `jmo organize --full` lists every file, and files left alone say which title
+  their number belongs to.
 - Running `jmo` with no arguments now asks for a folder and organizes it. The
   guided setup for the reviewed workflow is still available as `jmo wizard`.
 - Added `jmo jellyfin-refresh`, which asks your Jellyfin server to rescan its

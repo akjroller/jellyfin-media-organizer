@@ -63,8 +63,9 @@ the preview marks those episodes.
 They aren't looked up online. A movie without a year is still sorted, with a
 note, because Jellyfin may pick the wrong one.
 
-Everything else stays where it is, with a reason. The usual fix is to rename the
-folder, for example to `Title (1999)`, and run the command again.
+Everything else stays where it is, with a reason. Add `--full` to list every
+file. The usual fix is to rename the folder, for example to `Title (1999)`, and
+run the command again.
 
 If there are two copies of the same episode or version, the better one is moved
 and the other is left where it is. A file that is already organized is never
@@ -72,7 +73,14 @@ replaced.
 
 A file that is already organized keeps its episode number and title. If its show
 folder is renamed, it goes along. Folder names written by older versions, such as
-`Example~003A The Show`, are cleaned up to `Example - The Show`.
+`Example~003A The Show`, are cleaned up to `Example - The Show`. The same goes for
+such codes in episode names.
+
+**Other numbering.** Some files hold two short episodes that the TV database counts
+separately. When the number doesn't fit but the title clearly does, JMO uses the
+database's number and marks it as `numbered by its title`. When a name gives only
+the season, as in `Show.S02.1080p.mkv`, JMO reads the title stored inside the
+`.mkv` file.
 
 **Half episodes**, such as `S01E03b`, stay in place, because Jellyfin has no
 number for them.
